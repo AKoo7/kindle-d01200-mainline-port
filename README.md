@@ -1,5 +1,9 @@
 # Kindle D01200 (Whitney) mainline Linux 7.3.9 port
 
+<p align="center">
+  <img src="docs/images/kindle_dashboard_page2_switch_2026-12-19_1722.png" alt="Kindle e-ink dashboard — switch page" width="360">
+</p>
+
 Mainline Linux bring-up for the Amazon Kindle Touch (D01200, board `Whitney`,
 Freescale i.MX50): e-ink display (EPDC + TPS65185), zForce touchscreen, AR6003
 SDIO WiFi, and a small self-contained initramfs userspace that shows a remote
