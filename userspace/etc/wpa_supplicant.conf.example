@@ -1,0 +1,8 @@
+ctrl_interface=/tmp/wpa_ctrl
+update_config=0
+network={
+ ssid="YOUR_SSID"
+ psk="YOUR_WPA2_PASSPHRASE"
+ key_mgmt=WPA-PSK
+ proto=RSN
+}

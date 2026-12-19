@@ -1,0 +1,11 @@
+#!/bin/sh
+case "$1" in
+ deconfig)
+  ifconfig wlan0 0.0.0.0 2>/dev/null
+  ;;
+ bound|renew)
+  ifconfig wlan0 "$ip" netmask "${subnet:-255.255.255.0}" 2>/dev/null
+  [ -n "$router" ] && route add default gw "$router" 2>/dev/null
+  ;;
+esac
+exit 0

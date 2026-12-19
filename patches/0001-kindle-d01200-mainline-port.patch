@@ -1,0 +1,2452 @@
+diff --git a/arch/arm/boot/dts/nxp/imx/Makefile b/arch/arm/boot/dts/nxp/imx/Makefile
+index 1a2539f..f47acb1 100644
+--- a/arch/arm/boot/dts/nxp/imx/Makefile
++++ b/arch/arm/boot/dts/nxp/imx/Makefile
+@@ -23,6 +23,7 @@ dtb-$(CONFIG_SOC_IMX35) += \
+ 	imx35-eukrea-mbimxsd35-baseboard.dtb \
+ 	imx35-pdk.dtb
+ dtb-$(CONFIG_SOC_IMX50) += \
++	imx50-amazon-whitney.dtb \
+ 	imx50-evk.dtb \
+ 	imx50-kobo-aura.dtb
+ dtb-$(CONFIG_SOC_IMX51) += \
+diff --git a/arch/arm/boot/dts/nxp/imx/imx50-amazon-whitney.dts b/arch/arm/boot/dts/nxp/imx/imx50-amazon-whitney.dts
+new file mode 100644
+index 0000000..0ac9670
+--- /dev/null
++++ b/arch/arm/boot/dts/nxp/imx/imx50-amazon-whitney.dts
+@@ -0,0 +1,368 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Amazon Kindle Touch (D01200, board Whitney) - mainline bring-up
++ *
++ * Hardware (from GPL 2.6.31 board sources mx50_yoshi*.c):
++ *  - UART1 -> ttymxc0 debug console
++ *  - eSDHC3 -> 8-bit eMMC
++ *  - eSDHC2 -> AR6003 SDIO WiFi (power enable on GPIO5_28)
++ *  - CSPI  -> MC13892 PMIC (IRQ on GPIO6_8)
++ *  - I2C1  -> proximity sensor (GPIO?)
++ *  - I2C2  -> battery gauge, WM8962, Papyrus EPD PMIC, MAXIM AL32, SMB347
++ *  - I2C3  -> Neonode zForce touchscreen @0x50 (IRQ GPIO2_17, reset GPIO2_18)
++ */
++
++/dts-v1/;
++#include "imx50.dtsi"
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++#include <dt-bindings/clock/imx5-clock.h>
++
++/ {
++	model = "Amazon Kindle Touch (Whitney)";
++	compatible = "amazon,whitney", "fsl,imx50";
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttymxc0,115200 earlycon root=/dev/mmcblk2p1 rootwait ro init=/bin/sh";
++	};
++
++	memory@70000000 {
++		device_type = "memory";
++		reg = <0x70000000 0x10000000>;
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_keys>;
++
++		key-home {
++			label = "Home Button";
++			gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_HOME>;
++		};
++	};
++
++	wifi_pwrseq: wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_wifi_pwr>;
++		reset-gpios = <&gpio5 28 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <100>;
++	};
++
++	epd_pmic_supply: regulator-epd-pmic {
++		compatible = "regulator-fixed";
++		regulator-name = "epd_pmic_supply";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		regulator-boot-on;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_epd_supply>;
++		gpio = <&gpio6 5 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <30000>;
++	};
++};
++
++&esdhc2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_sd2>;
++	bus-width = <4>;
++	max-frequency = <25000000>;
++	non-removable;
++	disable-wp;
++	mmc-pwrseq = <&wifi_pwrseq>;
++	status = "okay";
++	/* AR6003 SDIO WiFi */
++};
++
++&esdhc3 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_sd3>;
++	bus-width = <8>;
++	non-removable;
++	min-frequency = <400000>;
++	max-frequency = <40000000>;
++	disable-wp;
++	status = "okay";
++	/* Internal eMMC on Whitney */
++};
++
++&uart1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_uart1>;
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_i2c1>;
++	clock-frequency = <100000>;
++	status = "okay";
++};
++
++&i2c2 {
++	pinctrl-names = "default", "gpio";
++	pinctrl-0 = <&pinctrl_i2c2>;
++	pinctrl-1 = <&pinctrl_i2c2_gpio>;
++	scl-gpios = <&gpio6 20 GPIO_ACTIVE_HIGH>;
++	sda-gpios = <&gpio6 21 GPIO_ACTIVE_HIGH>;
++	clock-frequency = <100000>;
++	single-master;
++	status = "okay";
++
++	/* TPS65185 ("Papyrus") e-ink PMIC, alternate I2C address 0x48 */
++	epd_pmic: pmic@48 {
++		compatible = "ti,tps65185";
++		reg = <0x48>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_epd_pmic>;
++		pwr-good-gpios = <&gpio3 28 GPIO_ACTIVE_HIGH>;
++		wakeup-gpios = <&gpio3 29 GPIO_ACTIVE_HIGH>;
++		vin-supply = <&epd_pmic_supply>;
++
++		regulators {
++			v3p3_reg: v3p3 {
++				regulator-name = "v3p3";
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			vposneg_reg: vposneg {
++				regulator-name = "vposneg";
++				regulator-min-microvolt = <15000000>;
++				regulator-max-microvolt = <15000000>;
++			};
++
++			vcom_reg: vcom {
++				regulator-name = "vcom";
++				regulator-min-microvolt = <10000>;
++				regulator-max-microvolt = <5100000>;
++			};
++		};
++	};
++};
++
++&i2c3 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_i2c3>;
++	clock-frequency = <400000>;
++	status = "okay";
++
++	touchscreen@50 {
++		compatible = "neonode,zforce";
++		reg = <0x50>;
++		neonode,legacy-protocol;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_touch>;
++		interrupt-parent = <&gpio2>;
++		interrupts = <17 IRQ_TYPE_EDGE_FALLING>;
++		reset-gpios = <&gpio2 18 GPIO_ACTIVE_LOW>;
++		irq-gpios = <&gpio2 17 GPIO_ACTIVE_LOW>;
++		touchscreen-size-x = <600>;
++		touchscreen-size-y = <800>;
++	};
++};
++
++&cspi {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_cspi>;
++	cs-gpios = <&gpio4 11 GPIO_ACTIVE_HIGH>;
++	status = "okay";
++
++	pmic: pmic@0 {
++		compatible = "fsl,mc13892";
++		reg = <0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_pmic_irq>;
++		spi-max-frequency = <2000000>;
++		spi-cs-high;
++		interrupt-parent = <&gpio6>;
++		interrupts = <8 IRQ_TYPE_LEVEL_HIGH>;
++		fsl,mc13xxx-uses-rtc;
++		fsl,mc13xxx-uses-adc;
++
++		regulators {
++			sw1_reg: sw1 {
++				regulator-min-microvolt = <600000>;
++				regulator-max-microvolt = <1375000>;
++				regulator-boot-on;
++				regulator-always-on;
++			};
++		};
++	};
++};
++
++&soc {
++	epdc: epdc@41010000 {
++		compatible = "amazon,whitney-epdc";
++		reg = <0x41010000 0x1000>;
++		interrupts = <27>;
++		clocks = <&clks IMX5_CLK_PLL1_SW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_epdc>;
++		vposneg-supply = <&vposneg_reg>;
++		vcom-supply = <&vcom_reg>;
++		status = "okay";
++	};
++};
++
++&iomuxc {
++	pinctrl_cspi: cspigrp {
++		fsl,pins = <
++			MX50_PAD_CSPI_SCLK__CSPI_SCLK		0x00
++			MX50_PAD_CSPI_MISO__CSPI_MISO		0x00
++			MX50_PAD_CSPI_MOSI__CSPI_MOSI		0x00
++			MX50_PAD_CSPI_SS0__GPIO4_11		0xc4
++		>;
++	};
++
++	pinctrl_i2c1: i2c1grp {
++		fsl,pins = <
++			MX50_PAD_I2C1_SCL__I2C1_SCL		0x400001fd
++			MX50_PAD_I2C1_SDA__I2C1_SDA		0x400001fd
++		>;
++	};
++
++	pinctrl_i2c2: i2c2grp {
++		fsl,pins = <
++			MX50_PAD_I2C2_SCL__I2C2_SCL		0x400001fd
++			MX50_PAD_I2C2_SDA__I2C2_SDA		0x400001fd
++		>;
++	};
++
++	pinctrl_i2c2_gpio: i2c2gpiogrp {
++		fsl,pins = <
++			MX50_PAD_I2C2_SCL__GPIO6_20		0x1ec
++			MX50_PAD_I2C2_SDA__GPIO6_21		0x1ec
++		>;
++	};
++
++	pinctrl_i2c3: i2c3grp {
++		fsl,pins = <
++			MX50_PAD_I2C3_SCL__I2C3_SCL		0x400001fd
++			MX50_PAD_I2C3_SDA__I2C3_SDA		0x400001fd
++		>;
++	};
++
++	pinctrl_keys: keysgrp {
++		fsl,pins = <
++			MX50_PAD_EIM_DA0__GPIO1_0		0xe4
++		>;
++	};
++
++	pinctrl_pmic_irq: pmicirqgrp {
++		fsl,pins = <
++			MX50_PAD_UART1_CTS__GPIO6_8		0x1c4
++		>;
++	};
++
++	pinctrl_sd2: sd2grp {
++		fsl,pins = <
++			MX50_PAD_SD2_CMD__ESDHC2_CMD		0x1e6
++			MX50_PAD_SD2_CLK__ESDHC2_CLK		0x1d6
++			MX50_PAD_SD2_D0__ESDHC2_DAT0		0x1d6
++			MX50_PAD_SD2_D1__ESDHC2_DAT1		0x1d6
++			MX50_PAD_SD2_D2__ESDHC2_DAT2		0x1d6
++			MX50_PAD_SD2_D3__ESDHC2_DAT3		0x1e6
++		>;
++	};
++
++	pinctrl_sd3: sd3grp {
++		fsl,pins = <
++			MX50_PAD_SD3_CMD__ESDHC3_CMD		0x1e4
++			MX50_PAD_SD3_CLK__ESDHC3_CLK		0xd4
++			MX50_PAD_SD3_D0__ESDHC3_DAT0		0x1d4
++			MX50_PAD_SD3_D1__ESDHC3_DAT1		0x1d4
++			MX50_PAD_SD3_D2__ESDHC3_DAT2		0x1d4
++			MX50_PAD_SD3_D3__ESDHC3_DAT3		0x1d4
++			MX50_PAD_SD3_D4__ESDHC3_DAT4		0x1d4
++			MX50_PAD_SD3_D5__ESDHC3_DAT5		0x1d4
++			MX50_PAD_SD3_D6__ESDHC3_DAT6		0x1d4
++			MX50_PAD_SD3_D7__ESDHC3_DAT7		0x1d4
++		>;
++	};
++
++	pinctrl_touch: touchgrp {
++		fsl,pins = <
++			MX50_PAD_DISP_RS__GPIO2_17		0x1e4
++			MX50_PAD_DISP_BUSY__GPIO2_18		0xf0
++			MX50_PAD_DISP_RESET__GPIO2_20		0xc0
++		>;
++	};
++
++	pinctrl_uart1: uart1grp {
++		fsl,pins = <
++			MX50_PAD_UART1_TXD__UART1_TXD_MUX	0x1e4
++			MX50_PAD_UART1_RXD__UART1_RXD_MUX	0x1e4
++		>;
++	};
++
++	pinctrl_wifi_pwr: wifipwrgrp {
++		fsl,pins = <
++			MX50_PAD_SD3_WP__GPIO5_28		0xe8
++		>;
++	};
++
++	pinctrl_epd_supply: epdsupplygrp {
++		fsl,pins = <
++			MX50_PAD_SSI_RXC__GPIO6_5		0x6
++		>;
++	};
++
++	pinctrl_epd_pmic: epdpmicgrp {
++		fsl,pins = <
++			MX50_PAD_EPDC_PWRSTAT__GPIO3_28		0xe0
++			MX50_PAD_EPDC_PWRCTRL0__GPIO3_29	0x0
++			MX50_PAD_EPDC_PWRCTRL1__GPIO3_30	0xe0
++		>;
++	};
++
++	pinctrl_epdc: epdcgrp {
++		fsl,pins = <
++			MX50_PAD_EPDC_BDR0__EPCD_BDR_0		0x84
++			MX50_PAD_EPDC_BDR1__EPCD_BDR_1		0x84
++			MX50_PAD_EPDC_D0__EPDC_SDDO_0		0x84
++			MX50_PAD_EPDC_D1__EPDC_SDDO_1		0x84
++			MX50_PAD_EPDC_D2__EPDC_SDDO_2		0x84
++			MX50_PAD_EPDC_D3__EPDC_SDDO_3		0x84
++			MX50_PAD_EPDC_D4__EPDC_SDDO_4		0x84
++			MX50_PAD_EPDC_D5__EPDC_SDDO_5		0x84
++			MX50_PAD_EPDC_D6__EPDC_SDDO_6		0x84
++			MX50_PAD_EPDC_D7__EPDC_SDDO_7		0x84
++			MX50_PAD_EPDC_D8__EPDC_SDDO_8		0x84
++			MX50_PAD_EPDC_D9__EPDC_SDDO_9		0x84
++			MX50_PAD_EPDC_D10__EPDC_SDDO_10		0x84
++			MX50_PAD_EPDC_D11__EPDC_SDDO_11		0x84
++			MX50_PAD_EPDC_D12__EPDC_SDDO_12		0x84
++			MX50_PAD_EPDC_D13__EPDC_SDDO_13		0x84
++			MX50_PAD_EPDC_D14__EPDC_SDDO_14		0x84
++			MX50_PAD_EPDC_D15__EPDC_SDDO_15		0x84
++			MX50_PAD_EPDC_GDCLK__EPDC_GDCLK		0x84
++			MX50_PAD_EPDC_GDOE__EPCD_GDOE		0x84
++			MX50_PAD_EPDC_GDRL__EPCD_GDRL		0x84
++			MX50_PAD_EPDC_GDSP__EPCD_GDSP		0x84
++			MX50_PAD_EPDC_PWRCOM__EPCD_PWRCOM	0x84
++			MX50_PAD_EPDC_PWRCTRL2__EPCD_PWRCTRL2	0x84
++			MX50_PAD_EPDC_PWRCTRL3__EPCD_PWRCTRL3	0x84
++			MX50_PAD_EPDC_SDCE0__EPCD_SDCE_0		0x84
++			MX50_PAD_EPDC_SDCE1__EPCD_SDCE_1		0x84
++			MX50_PAD_EPDC_SDCE2__EPCD_SDCE_2		0x84
++			MX50_PAD_EPDC_SDCE3__EPCD_SDCE_3		0x84
++			MX50_PAD_EPDC_SDCE4__EPCD_SDCE_4		0x84
++			MX50_PAD_EPDC_SDCE5__EPCD_SDCE_5		0x84
++			MX50_PAD_EPDC_SDCLK__EPCD_SDCLK		0x84
++			MX50_PAD_EPDC_SDCLKN__EPCD_SDCLKN		0x84
++			MX50_PAD_EPDC_SDLE__EPCD_SDLE		0x84
++			MX50_PAD_EPDC_SDOED__EPCD_SDOED		0x84
++			MX50_PAD_EPDC_SDOE__EPCD_SDOE		0x84
++			MX50_PAD_EPDC_SDOEZ__EPCD_SDOEZ		0x84
++			MX50_PAD_EPDC_SDSHR__EPCD_SDSHR		0x84
++			MX50_PAD_EPDC_VCOM0__EPCD_VCOM_0		0x84
++			MX50_PAD_EPDC_VCOM1__EPCD_VCOM_1		0x84
++		>;
++	};
++};
+diff --git a/drivers/i2c/busses/i2c-imx.c b/drivers/i2c/busses/i2c-imx.c
+index ff5a911..bb8cedf 100644
+--- a/drivers/i2c/busses/i2c-imx.c
++++ b/drivers/i2c/busses/i2c-imx.c
+@@ -1683,6 +1683,14 @@ static int i2c_imx_xfer(struct i2c_adapter *adapter,
+ 		return result;
+ 
+ 	result = i2c_imx_xfer_common(adapter, msgs, num, false);
++	if ((result == -ETIMEDOUT || result == -EAGAIN) &&
++	    adapter->bus_recovery_info) {
++		dev_info(&adapter->dev,
++			 "transfer failed (%d), recovering bus and retrying\n",
++			 result);
++		i2c_recover_bus(adapter);
++		result = i2c_imx_xfer_common(adapter, msgs, num, false);
++	}
+ 
+ 	pm_runtime_put_autosuspend(i2c_imx->adapter.dev.parent);
+ 
+diff --git a/drivers/input/touchscreen/zforce_ts.c b/drivers/input/touchscreen/zforce_ts.c
+index 4bfc956..7fbb41e 100644
+--- a/drivers/input/touchscreen/zforce_ts.c
++++ b/drivers/input/touchscreen/zforce_ts.c
+@@ -46,6 +46,10 @@
+ #define COMMAND_DATAREQUEST	0x04
+ #define COMMAND_SCANFREQ	0x08
+ #define COMMAND_STATUS		0X1e
++#define COMMAND_VERSION_LEGACY	0x0a
++#define RESPONSE_VERSION_LEGACY	0x0a
++#define LEGACY_IDLE_FREQ	45
++#define LEGACY_FULL_FREQ	60
+ 
+ /*
+  * Responses the controller sends as a result of
+@@ -113,6 +117,7 @@ struct zforce_ts {
+ 	bool			suspending;
+ 	bool			suspended;
+ 	bool			boot_complete;
++	bool			legacy;
+ 
+ 	/* Firmware version information */
+ 	u16			version_major;
+@@ -133,6 +138,12 @@ static int zforce_command(struct zforce_ts *ts, u8 cmd)
+ 
+ 	dev_dbg(&client->dev, "%s: 0x%x\n", __func__, cmd);
+ 
++	if (ts->legacy) {
++		char c = cmd;
++
++		return i2c_master_send(client, &c, 1) < 0 ? -EIO : 0;
++	}
++
+ 	buf[0] = FRAME_START;
+ 	buf[1] = 1; /* data size, command only */
+ 	buf[2] = cmd;
+@@ -146,15 +157,15 @@ static int zforce_command(struct zforce_ts *ts, u8 cmd)
+ 	return 0;
+ }
+ 
+-static int zforce_send_wait(struct zforce_ts *ts, const char *buf, int len)
++static int zforce_send_wait(struct zforce_ts *ts, const char *buf, int len,
++			    u8 cmd)
+ {
+ 	struct i2c_client *client = ts->client;
+ 	int ret;
+ 
+-	dev_dbg(&client->dev, "sending %d bytes for command 0x%x\n",
+-		buf[1], buf[2]);
++	dev_dbg(&client->dev, "sending %d bytes for command 0x%x\n", len, cmd);
+ 
+-	ts->command_waiting = buf[2];
++	ts->command_waiting = cmd;
+ 
+ 	ret = i2c_master_send(client, buf, len);
+ 	if (ret < 0) {
+@@ -162,7 +173,7 @@ static int zforce_send_wait(struct zforce_ts *ts, const char *buf, int len)
+ 		return ret;
+ 	}
+ 
+-	dev_dbg(&client->dev, "waiting for result for command 0x%x\n", buf[2]);
++	dev_dbg(&client->dev, "waiting for result for command 0x%x\n", cmd);
+ 
+ 	if (wait_for_completion_timeout(&ts->command_done, WAIT_TIMEOUT) == 0)
+ 		return -ETIME;
+@@ -179,11 +190,17 @@ static int zforce_command_wait(struct zforce_ts *ts, u8 cmd)
+ 
+ 	dev_dbg(&client->dev, "%s: 0x%x\n", __func__, cmd);
+ 
++	if (ts->legacy) {
++		char c = cmd;
++
++		return zforce_send_wait(ts, &c, 1, cmd);
++	}
++
+ 	buf[0] = FRAME_START;
+ 	buf[1] = 1; /* data size, command only */
+ 	buf[2] = cmd;
+ 
+-	error = zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf));
++	error = zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf), cmd);
+ 	if (error) {
+ 		dev_err(&client->dev, "i2c send data request error: %d\n",
+ 			error);
+@@ -202,7 +219,10 @@ static int zforce_resolution(struct zforce_ts *ts, u16 x, u16 y)
+ 
+ 	dev_dbg(&client->dev, "set resolution to (%d,%d)\n", x, y);
+ 
+-	return zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf));
++	if (ts->legacy)
++		return zforce_send_wait(ts, &buf[2], 5, COMMAND_RESOLUTION);
++	return zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf),
++				COMMAND_RESOLUTION);
+ }
+ 
+ static int zforce_scan_frequency(struct zforce_ts *ts, u16 idle, u16 finger,
+@@ -213,12 +233,18 @@ static int zforce_scan_frequency(struct zforce_ts *ts, u16 idle, u16 finger,
+ 			(idle & 0xff), ((idle >> 8) & 0xff),
+ 			(finger & 0xff), ((finger >> 8) & 0xff),
+ 			(stylus & 0xff), ((stylus >> 8) & 0xff) };
++	char legacy_buf[3] = { COMMAND_SCANFREQ, LEGACY_IDLE_FREQ,
++			       LEGACY_FULL_FREQ };
+ 
+ 	dev_dbg(&client->dev,
+ 		"set scan frequency to (idle: %d, finger: %d, stylus: %d)\n",
+ 		idle, finger, stylus);
+ 
+-	return zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf));
++	if (ts->legacy)
++		return zforce_send_wait(ts, legacy_buf, ARRAY_SIZE(legacy_buf),
++					COMMAND_SCANFREQ);
++	return zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf),
++				COMMAND_SCANFREQ);
+ }
+ 
+ static int zforce_setconfig(struct zforce_ts *ts, char b1)
+@@ -226,10 +252,15 @@ static int zforce_setconfig(struct zforce_ts *ts, char b1)
+ 	struct i2c_client *client = ts->client;
+ 	char buf[7] = { FRAME_START, 5, COMMAND_SETCONFIG,
+ 			b1, 0, 0, 0 };
++	char legacy_buf[5] = { COMMAND_SETCONFIG, b1, 0, 0, 0 };
+ 
+ 	dev_dbg(&client->dev, "set config to (%d)\n", b1);
+ 
+-	return zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf));
++	if (ts->legacy)
++		return zforce_send_wait(ts, legacy_buf, ARRAY_SIZE(legacy_buf),
++					COMMAND_SETCONFIG);
++	return zforce_send_wait(ts, &buf[0], ARRAY_SIZE(buf),
++				COMMAND_SETCONFIG);
+ }
+ 
+ static int zforce_start(struct zforce_ts *ts)
+@@ -302,6 +333,52 @@ static int zforce_stop(struct zforce_ts *ts)
+ 	return 0;
+ }
+ 
++static int zforce_touch_event_legacy(struct zforce_ts *ts, u8 *payload)
++{
++	struct i2c_client *client = ts->client;
++	int count, i, num = 0;
++
++	count = payload[0];
++	if (count > ZFORCE_REPORT_POINTS)
++		count = ZFORCE_REPORT_POINTS;
++
++	for (i = 0; i < count; i++) {
++		u8 *p = &payload[1 + i * 7];
++		u16 x = get_unaligned_le16(&p[0]);
++		u16 y = get_unaligned_le16(&p[2]);
++		u8 raw = p[4];
++		int state = raw >> 6;
++		int id = (raw & 0x3c) >> 2;
++		bool active = (state == STATE_DOWN || state == STATE_MOVE);
++
++		if (id < 1 || id > ZFORCE_REPORT_POINTS) {
++			dev_warn(&client->dev, "invalid touch id %d\n", id);
++			continue;
++		}
++		if (x > ts->prop.max_x || y > ts->prop.max_y) {
++			dev_warn(&client->dev,
++				 "coordinates (%d,%d) invalid\n", x, y);
++			continue;
++		}
++
++		input_mt_slot(ts->input, id - 1);
++		if (input_mt_report_slot_state(ts->input, MT_TOOL_FINGER,
++					       active)) {
++			touchscreen_report_pos(ts->input, &ts->prop, x, y,
++					       true);
++			input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR, 1);
++			input_report_abs(ts->input, ABS_MT_TOUCH_MINOR, 1);
++			input_report_abs(ts->input, ABS_MT_ORIENTATION, 0);
++			num++;
++		}
++	}
++
++	input_mt_sync_frame(ts->input);
++	input_mt_report_finger_count(ts->input, num);
++	input_sync(ts->input);
++	return 0;
++}
++
+ static int zforce_touch_event(struct zforce_ts *ts, u8 *payload)
+ {
+ 	struct i2c_client *client = ts->client;
+@@ -309,6 +386,9 @@ static int zforce_touch_event(struct zforce_ts *ts, u8 *payload)
+ 	int count, i, num = 0;
+ 	u8 *p;
+ 
++	if (ts->legacy)
++		return zforce_touch_event_legacy(ts, payload);
++
+ 	count = payload[0];
+ 	if (count > ZFORCE_REPORT_POINTS) {
+ 		dev_warn(&client->dev,
+@@ -506,6 +586,14 @@ static irqreturn_t zforce_irq_thread(int irq, void *dev_id)
+ 			break;
+ 
+ 		case RESPONSE_STATUS:
++		case RESPONSE_VERSION_LEGACY:
++			if (payload[RESPONSE_ID] == RESPONSE_VERSION_LEGACY &&
++			    !ts->legacy) {
++				dev_err(&ts->client->dev,
++					"unexpected legacy version response: 0x%x\n",
++					payload[RESPONSE_ID]);
++				break;
++			}
+ 			/*
+ 			 * Version Payload Results
+ 			 * [2:major] [2:minor] [2:build] [2:rev]
+@@ -688,6 +776,9 @@ static int zforce_probe(struct i2c_client *client)
+ 	if (!ts)
+ 		return -ENOMEM;
+ 
++	ts->legacy = device_property_read_bool(&client->dev,
++					      "neonode,legacy-protocol");
++
+ 	ts->gpio_rst = devm_gpiod_get_optional(&client->dev, "reset",
+ 					       GPIOD_OUT_HIGH);
+ 	error = PTR_ERR_OR_ZERO(ts->gpio_rst);
+@@ -796,11 +887,18 @@ static int zforce_probe(struct i2c_client *client)
+ 	i2c_set_clientdata(client, ts);
+ 
+ 	/* let the controller boot */
++	if (ts->legacy)
++		msleep(10);
+ 	gpiod_set_value_cansleep(ts->gpio_rst, 0);
+ 
+-	ts->command_waiting = NOTIFICATION_BOOTCOMPLETE;
+-	if (wait_for_completion_timeout(&ts->command_done, WAIT_TIMEOUT) == 0)
+-		dev_warn(&client->dev, "bootcomplete timed out\n");
++	if (ts->legacy) {
++		msleep(50);
++	} else {
++		ts->command_waiting = NOTIFICATION_BOOTCOMPLETE;
++		if (wait_for_completion_timeout(&ts->command_done,
++						WAIT_TIMEOUT) == 0)
++			dev_warn(&client->dev, "bootcomplete timed out\n");
++	}
+ 
+ 	/* need to start device to get version information */
+ 	error = zforce_command_wait(ts, COMMAND_INITIALIZE);
+@@ -808,7 +906,8 @@ static int zforce_probe(struct i2c_client *client)
+ 		return dev_err_probe(&client->dev, error, "unable to initialize\n");
+ 
+ 	/* this gets the firmware version among other information */
+-	error = zforce_command_wait(ts, COMMAND_STATUS);
++	error = zforce_command_wait(ts, ts->legacy ? COMMAND_VERSION_LEGACY :
++				    COMMAND_STATUS);
+ 	if (error) {
+ 		dev_err_probe(&client->dev, error, "couldn't get status\n");
+ 		zforce_stop(ts);
+diff --git a/drivers/net/wireless/ath/ath6kl/cfg80211.c b/drivers/net/wireless/ath/ath6kl/cfg80211.c
+index 626b390..c170ab3 100644
+--- a/drivers/net/wireless/ath/ath6kl/cfg80211.c
++++ b/drivers/net/wireless/ath/ath6kl/cfg80211.c
+@@ -530,6 +530,18 @@ static int ath6kl_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
+ 		return 0;
+ 	} else if (vif->ssid_len == sme->ssid_len &&
+ 		   !memcmp(vif->ssid, sme->ssid, vif->ssid_len)) {
++		/*
++		 * Old WEXT supplicants set SIOCSIWESSID and SIOCSIWAP
++		 * separately, which makes cfg80211 call ->connect twice for
++		 * the same network before the first connection completes.
++		 * Do not tear down the in-progress connection in that case.
++		 */
++		if (test_bit(CONNECT_PEND, &vif->flags)) {
++			ath6kl_dbg(ATH6KL_DBG_WLAN_CFG,
++				   "connect for same SSID already pending, skipping\n");
++			up(&ar->sem);
++			return 0;
++		}
+ 		ath6kl_disconnect(vif);
+ 	}
+ 
+diff --git a/drivers/regulator/tps65185.c b/drivers/regulator/tps65185.c
+index 6a31301..c0b1f12 100644
+--- a/drivers/regulator/tps65185.c
++++ b/drivers/regulator/tps65185.c
+@@ -37,6 +37,18 @@
+ 
+ #define TPS65185_ENABLE_ACTIVE BIT(7)
+ #define TPS65185_ENABLE_STANDBY BIT(6)
++#define TPS65185_ENABLE_V3P3 BIT(5)
++#define TPS65185_ENABLE_VCOM_EN BIT(4)
++#define TPS65185_ENABLE_VDDH BIT(3)
++#define TPS65185_ENABLE_VPOS BIT(2)
++#define TPS65185_ENABLE_VEE BIT(1)
++#define TPS65185_ENABLE_VNEG BIT(0)
++#define TPS65185_ENABLE_RAILS (TPS65185_ENABLE_V3P3 | \
++			       TPS65185_ENABLE_VCOM_EN | \
++			       TPS65185_ENABLE_VDDH | \
++			       TPS65185_ENABLE_VPOS | \
++			       TPS65185_ENABLE_VEE | \
++			       TPS65185_ENABLE_VNEG)
+ 
+ #define PGOOD_TIMEOUT_MSECS 200
+ 
+@@ -170,12 +182,18 @@ static int tps65185_vposneg_enable(struct regulator_dev *rdev)
+ 	int ret;
+ 
+ 	reinit_completion(&data->pgood_completion);
+-	if (data->pwrup_gpio)
++	if (data->pwrup_gpio) {
+ 		ret = gpiod_set_value_cansleep(data->pwrup_gpio, 1);
+-	else
+-		ret = regmap_update_bits(data->regmap, TPS65185_REG_ENABLE,
+-					 TPS65185_ENABLE_ACTIVE,
+-					 TPS65185_ENABLE_ACTIVE);
++	} else {
++		/*
++		 * Start the TPS65185 power-up sequence with all rails enabled
++		 * (V3P3, VCOM, VDDH, VPOS, VEE, VNEG), matching the sequence
++		 * expected by the Amazon Kindle e-ink panel power controller.
++		 */
++		ret = regmap_write(data->regmap, TPS65185_REG_ENABLE,
++				   TPS65185_ENABLE_ACTIVE |
++				   TPS65185_ENABLE_RAILS);
++	}
+ 
+ 	if (ret)
+ 		return ret;
+@@ -187,6 +205,7 @@ static int tps65185_vposneg_enable(struct regulator_dev *rdev)
+ 	ret = gpiod_get_value_cansleep(data->pgood_gpio);
+ 	if (ret < 0)
+ 		return ret;
++	dev_dbg(data->dev, "vposneg enable: pgood=%d\n", ret);
+ 	if (!ret)
+ 		return -ETIMEDOUT;
+ 
+@@ -201,10 +220,11 @@ static int tps65185_vposneg_disable(struct regulator_dev *rdev)
+ 	if (data->pwrup_gpio)
+ 		ret = gpiod_set_value_cansleep(data->pwrup_gpio, 0);
+ 	else
+-		ret = regmap_update_bits(data->regmap, TPS65185_REG_ENABLE,
+-					 TPS65185_ENABLE_STANDBY,
+-					 TPS65185_ENABLE_STANDBY);
++		ret = regmap_write(data->regmap, TPS65185_REG_ENABLE,
++				   TPS65185_ENABLE_STANDBY |
++				   TPS65185_ENABLE_RAILS);
+ 
++	dev_dbg(data->dev, "vposneg disable: ret=%d\n", ret);
+ 	return ret;
+ }
+ 
+diff --git a/drivers/video/fbdev/Kconfig b/drivers/video/fbdev/Kconfig
+index e8cd8cb..c653f8c 100644
+--- a/drivers/video/fbdev/Kconfig
++++ b/drivers/video/fbdev/Kconfig
+@@ -155,6 +155,18 @@ config FB_IMX
+ 	select FB_MODE_HELPERS
+ 	select VIDEOMODE_HELPERS
+ 
++config FB_MXC_EPDC
++	tristate "Freescale i.MX50 EPDC e-ink framebuffer support"
++	depends on FB && HAS_IOMEM && OF && REGULATOR
++	depends on ARCH_MXC || COMPILE_TEST
++	select FB_SYSMEM_HELPERS
++	help
++	  Framebuffer driver for the EPDC (Electronic Paper Display Controller)
++	  found on Freescale i.MX50, configured for the Amazon Kindle Touch
++	  (Whitney) 800x600 e-ink panel.  This implements a software update
++	  buffer conversion path because mainline Linux has no PxP dmaengine
++	  interface.
++
+ config FB_CYBER2000
+ 	tristate "CyberPro 2000/2010/5000 support"
+ 	depends on FB && PCI && HAS_IOPORT && (BROKEN || !SPARC64)
+diff --git a/drivers/video/fbdev/Makefile b/drivers/video/fbdev/Makefile
+index 0b17c87..db5a127 100644
+--- a/drivers/video/fbdev/Makefile
++++ b/drivers/video/fbdev/Makefile
+@@ -95,6 +95,7 @@ obj-$(CONFIG_FB_BROADSHEET)       += broadsheetfb.o
+ obj-$(CONFIG_FB_S1D13XXX)	  += s1d13xxxfb.o
+ obj-$(CONFIG_FB_SH7760)		  += sh7760fb.o
+ obj-$(CONFIG_FB_IMX)              += imxfb.o
++obj-$(CONFIG_FB_MXC_EPDC)          += mxc_epdc_whitney.o
+ obj-$(CONFIG_FB_S3C)		  += s3c-fb.o
+ obj-$(CONFIG_FB_FSL_DIU)	  += fsl-diu-fb.o
+ obj-$(CONFIG_FB_COBALT)           += cobalt_lcdfb.o
+diff --git a/drivers/video/fbdev/epdc_regs.h b/drivers/video/fbdev/epdc_regs.h
+new file mode 100644
+index 0000000..f9232d8
+--- /dev/null
++++ b/drivers/video/fbdev/epdc_regs.h
+@@ -0,0 +1,301 @@
++/*
++ * Copyright (C) 2010 Freescale Semiconductor, Inc. All Rights Reserved.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 2 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software
++ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
++ *
++ */
++#ifndef __EPDC_REGS_INCLUDED__
++#define __EPDC_REGS_INCLUDED__
++
++extern void __iomem *epdc_base;
++
++/*************************************
++ * Register addresses
++ **************************************/
++
++#define EPDC_CTRL			(epdc_base + 0x000)
++#define EPDC_CTRL_SET			(epdc_base + 0x004)
++#define EPDC_CTRL_CLEAR		(epdc_base + 0x008)
++#define EPDC_CTRL_TOGGLE		(epdc_base + 0x00C)
++#define EPDC_WVADDR			(epdc_base + 0x020)
++#define EPDC_WB_ADDR			(epdc_base + 0x030)
++#define EPDC_RES			(epdc_base + 0x040)
++#define EPDC_FORMAT			(epdc_base + 0x050)
++#define EPDC_FORMAT_SET		(epdc_base + 0x054)
++#define EPDC_FORMAT_CLEAR		(epdc_base + 0x058)
++#define EPDC_FORMAT_TOGGLE		(epdc_base + 0x05C)
++#define EPDC_FIFOCTRL			(epdc_base + 0x0A0)
++#define EPDC_FIFOCTRL_SET		(epdc_base + 0x0A4)
++#define EPDC_FIFOCTRL_CLEAR		(epdc_base + 0x0A8)
++#define EPDC_FIFOCTRL_TOGGLE		(epdc_base + 0x0AC)
++#define EPDC_UPD_ADDR			(epdc_base + 0x100)
++#define EPDC_UPD_CORD			(epdc_base + 0x120)
++#define EPDC_UPD_SIZE			(epdc_base + 0x140)
++#define EPDC_UPD_CTRL			(epdc_base + 0x160)
++#define EPDC_UPD_FIXED			(epdc_base + 0x180)
++#define EPDC_TEMP			(epdc_base + 0x1A0)
++#define EPDC_TCE_CTRL			(epdc_base + 0x200)
++#define EPDC_TCE_SDCFG			(epdc_base + 0x220)
++#define EPDC_TCE_GDCFG			(epdc_base + 0x240)
++#define EPDC_TCE_HSCAN1		(epdc_base + 0x260)
++#define EPDC_TCE_HSCAN2		(epdc_base + 0x280)
++#define EPDC_TCE_VSCAN			(epdc_base + 0x2A0)
++#define EPDC_TCE_OE			(epdc_base + 0x2C0)
++#define EPDC_TCE_POLARITY		(epdc_base + 0x2E0)
++#define EPDC_TCE_TIMING1		(epdc_base + 0x300)
++#define EPDC_TCE_TIMING2		(epdc_base + 0x310)
++#define EPDC_TCE_TIMING3		(epdc_base + 0x320)
++#define EPDC_IRQ_MASK			(epdc_base + 0x400)
++#define EPDC_IRQ_MASK_SET		(epdc_base + 0x404)
++#define EPDC_IRQ_MASK_CLEAR		(epdc_base + 0x408)
++#define EPDC_IRQ_MASK_TOGGLE		(epdc_base + 0x40C)
++#define EPDC_IRQ			(epdc_base + 0x420)
++#define EPDC_IRQ_SET			(epdc_base + 0x424)
++#define EPDC_IRQ_CLEAR			(epdc_base + 0x428)
++#define EPDC_IRQ_TOGGLE		(epdc_base + 0x42C)
++#define EPDC_STATUS_LUTS		(epdc_base + 0x440)
++#define EPDC_STATUS_LUTS_SET	(epdc_base + 0x444)
++#define EPDC_STATUS_LUTS_CLEAR	(epdc_base + 0x448)
++#define EPDC_STATUS_LUTS_TOGGLE	(epdc_base + 0x44C)
++#define EPDC_STATUS_NEXTLUT		(epdc_base + 0x460)
++#define EPDC_STATUS_COL		(epdc_base + 0x480)
++#define EPDC_STATUS			(epdc_base + 0x4A0)
++#define EPDC_STATUS_SET		(epdc_base + 0x4A4)
++#define EPDC_STATUS_CLEAR		(epdc_base + 0x4A8)
++#define EPDC_STATUS_TOGGLE		(epdc_base + 0x4AC)
++#define EPDC_DEBUG			(epdc_base + 0x500)
++#define EPDC_DEBUG_LUT0		(epdc_base + 0x540)
++#define EPDC_DEBUG_LUT1		(epdc_base + 0x550)
++#define EPDC_DEBUG_LUT2		(epdc_base + 0x560)
++#define EPDC_DEBUG_LUT3		(epdc_base + 0x570)
++#define EPDC_DEBUG_LUT4		(epdc_base + 0x580)
++#define EPDC_DEBUG_LUT5		(epdc_base + 0x590)
++#define EPDC_DEBUG_LUT6		(epdc_base + 0x5A0)
++#define EPDC_DEBUG_LUT7		(epdc_base + 0x5B0)
++#define EPDC_DEBUG_LUT8		(epdc_base + 0x5C0)
++#define EPDC_DEBUG_LUT9		(epdc_base + 0x5D0)
++#define EPDC_DEBUG_LUT10		(epdc_base + 0x5E0)
++#define EPDC_DEBUG_LUT11		(epdc_base + 0x5F0)
++#define EPDC_DEBUG_LUT12		(epdc_base + 0x600)
++#define EPDC_DEBUG_LUT13		(epdc_base + 0x610)
++#define EPDC_DEBUG_LUT14		(epdc_base + 0x620)
++#define EPDC_DEBUG_LUT15		(epdc_base + 0x630)
++#define EPDC_GPIO			(epdc_base + 0x700)
++#define EPDC_VERSION			(epdc_base + 0x7F0)
++
++/*
++ * Register field definitions
++ */
++
++enum {
++/* EPDC_CTRL field values */
++	EPDC_CTRL_SFTRST = 0x80000000,
++	EPDC_CTRL_CLKGATE = 0x40000000,
++	EPDC_CTRL_SRAM_POWERDOWN = 0x100,
++	EPDC_CTRL_UPD_DATA_SWIZZLE_MASK = 0xC0,
++	EPDC_CTRL_UPD_DATA_SWIZZLE_NO_SWAP = 0,
++	EPDC_CTRL_UPD_DATA_SWIZZLE_ALL_BYTES_SWAP = 0x40,
++	EPDC_CTRL_UPD_DATA_SWIZZLE_HWD_SWAP = 0x80,
++	EPDC_CTRL_UPD_DATA_SWIZZLE_HWD_BYTE_SWAP = 0xC0,
++	EPDC_CTRL_LUT_DATA_SWIZZLE_MASK = 0x30,
++	EPDC_CTRL_LUT_DATA_SWIZZLE_NO_SWAP = 0,
++	EPDC_CTRL_LUT_DATA_SWIZZLE_ALL_BYTES_SWAP = 0x10,
++	EPDC_CTRL_LUT_DATA_SWIZZLE_HWD_SWAP = 0x20,
++	EPDC_CTRL_LUT_DATA_SWIZZLE_HWD_BYTE_SWAP = 0x30,
++	EPDC_CTRL_BURST_LEN_8_8 = 0x1,
++	EPDC_CTRL_BURST_LEN_8_16 = 0,
++
++/* EPDC_RES field values */
++	EPDC_RES_VERTICAL_MASK = 0x1FFF0000,
++	EPDC_RES_VERTICAL_OFFSET = 16,
++	EPDC_RES_HORIZONTAL_MASK = 0x1FFF,
++	EPDC_RES_HORIZONTAL_OFFSET = 0,
++
++/* EPDC_FORMAT field values */
++	EPDC_FORMAT_BUF_PIXEL_SCALE_ROUND = 0x1000000,
++	EPDC_FORMAT_DEFAULT_TFT_PIXEL_MASK = 0xFF0000,
++	EPDC_FORMAT_DEFAULT_TFT_PIXEL_OFFSET = 16,
++	EPDC_FORMAT_BUF_PIXEL_FORMAT_P2N = 0x200,
++	EPDC_FORMAT_BUF_PIXEL_FORMAT_P3N = 0x300,
++	EPDC_FORMAT_BUF_PIXEL_FORMAT_P4N = 0x400,
++	EPDC_FORMAT_BUF_PIXEL_FORMAT_P5N = 0x500,
++	EPDC_FORMAT_TFT_PIXEL_FORMAT_2BIT = 0x0,
++	EPDC_FORMAT_TFT_PIXEL_FORMAT_2BIT_VCOM = 0x1,
++	EPDC_FORMAT_TFT_PIXEL_FORMAT_4BIT = 0x2,
++	EPDC_FORMAT_TFT_PIXEL_FORMAT_4BIT_VCOM = 0x3,
++
++/* EPDC_FIFOCTRL field values */
++	EPDC_FIFOCTRL_ENABLE_PRIORITY = 0x80000000,
++	EPDC_FIFOCTRL_FIFO_INIT_LEVEL_MASK = 0xFF0000,
++	EPDC_FIFOCTRL_FIFO_INIT_LEVEL_OFFSET = 16,
++	EPDC_FIFOCTRL_FIFO_H_LEVEL_MASK = 0xFF00,
++	EPDC_FIFOCTRL_FIFO_H_LEVEL_OFFSET = 8,
++	EPDC_FIFOCTRL_FIFO_L_LEVEL_MASK = 0xFF,
++	EPDC_FIFOCTRL_FIFO_L_LEVEL_OFFSET = 0,
++
++/* EPDC_UPD_CORD field values */
++	EPDC_UPD_CORD_YCORD_MASK = 0x1FFF0000,
++	EPDC_UPD_CORD_YCORD_OFFSET = 16,
++	EPDC_UPD_CORD_XCORD_MASK = 0x1FFF,
++	EPDC_UPD_CORD_XCORD_OFFSET = 0,
++
++/* EPDC_UPD_SIZE field values */
++	EPDC_UPD_SIZE_HEIGHT_MASK = 0x1FFF0000,
++	EPDC_UPD_SIZE_HEIGHT_OFFSET = 16,
++	EPDC_UPD_SIZE_WIDTH_MASK = 0x1FFF,
++	EPDC_UPD_SIZE_WIDTH_OFFSET = 0,
++
++/* EPDC_UPD_CTRL field values */
++	EPDC_UPD_CTRL_USE_FIXED = 0x80000000,
++	EPDC_UPD_CTRL_LUT_SEL_MASK = 0xF0000,
++	EPDC_UPD_CTRL_LUT_SEL_OFFSET = 16,
++	EPDC_UPD_CTRL_WAVEFORM_MODE_MASK = 0xFF00,
++	EPDC_UPD_CTRL_WAVEFORM_MODE_OFFSET = 8,
++	EPDC_UPD_CTRL_UPDATE_MODE_FULL = 0x1,
++
++/* EPDC_UPD_FIXED field values */
++	EPDC_UPD_FIXED_FIXNP_EN = 0x80000000,
++	EPDC_UPD_FIXED_FIXCP_EN = 0x40000000,
++	EPDC_UPD_FIXED_FIXNP_MASK = 0xFF00,
++	EPDC_UPD_FIXED_FIXNP_OFFSET = 8,
++	EPDC_UPD_FIXED_FIXCP_MASK = 0xFF,
++	EPDC_UPD_FIXED_FIXCP_OFFSET = 0,
++
++/* EPDC_TCE_CTRL field values */
++	EPDC_TCE_CTRL_VSCAN_HOLDOFF_MASK = 0x1FF0000,
++	EPDC_TCE_CTRL_VSCAN_HOLDOFF_OFFSET = 16,
++	EPDC_TCE_CTRL_VCOM_VAL_MASK = 0xC00,
++	EPDC_TCE_CTRL_VCOM_VAL_OFFSET = 10,
++	EPDC_TCE_CTRL_VCOM_MODE_AUTO = 0x200,
++	EPDC_TCE_CTRL_VCOM_MODE_MANUAL = 0x000,
++	EPDC_TCE_CTRL_DDR_MODE_ENABLE = 0x100,
++	EPDC_TCE_CTRL_LVDS_MODE_CE_ENABLE = 0x80,
++	EPDC_TCE_CTRL_LVDS_MODE_ENABLE = 0x40,
++	EPDC_TCE_CTRL_SCAN_DIR_1_UP = 0x20,
++	EPDC_TCE_CTRL_SCAN_DIR_0_UP = 0x10,
++	EPDC_TCE_CTRL_DUAL_SCAN_ENABLE = 0x8,
++	EPDC_TCE_CTRL_SDDO_WIDTH_16BIT = 0x4,
++	EPDC_TCE_CTRL_PIXELS_PER_SDCLK_2 = 1,
++	EPDC_TCE_CTRL_PIXELS_PER_SDCLK_4 = 2,
++	EPDC_TCE_CTRL_PIXELS_PER_SDCLK_8 = 3,
++
++/* EPDC_TCE_SDCFG field values */
++	EPDC_TCE_SDCFG_SDCLK_HOLD = 0x200000,
++	EPDC_TCE_SDCFG_SDSHR = 0x100000,
++	EPDC_TCE_SDCFG_NUM_CE_MASK = 0xF0000,
++	EPDC_TCE_SDCFG_NUM_CE_OFFSET = 16,
++	EPDC_TCE_SDCFG_SDDO_REFORMAT_STANDARD = 0,
++	EPDC_TCE_SDCFG_SDDO_REFORMAT_FLIP_PIXELS = 0x4000,
++	EPDC_TCE_SDCFG_SDDO_INVERT_ENABLE = 0x2000,
++	EPDC_TCE_SDCFG_PIXELS_PER_CE_MASK = 0x1FFF,
++	EPDC_TCE_SDCFG_PIXELS_PER_CE_OFFSET = 0,
++
++/* EPDC_TCE_GDCFG field values */
++	EPDC_TCE_SDCFG_GDRL = 0x10,
++	EPDC_TCE_SDCFG_GDOE_MODE_DELAYED_GDCLK = 0x2,
++	EPDC_TCE_SDCFG_GDSP_MODE_FRAME_SYNC = 0x1,
++	EPDC_TCE_SDCFG_GDSP_MODE_ONE_LINE = 0x0,
++
++/* EPDC_TCE_HSCAN1 field values */
++	EPDC_TCE_HSCAN1_LINE_SYNC_WIDTH_MASK = 0xFFF0000,
++	EPDC_TCE_HSCAN1_LINE_SYNC_WIDTH_OFFSET = 16,
++	EPDC_TCE_HSCAN1_LINE_SYNC_MASK = 0xFFF,
++	EPDC_TCE_HSCAN1_LINE_SYNC_OFFSET = 0,
++
++/* EPDC_TCE_HSCAN2 field values */
++	EPDC_TCE_HSCAN2_LINE_END_MASK = 0xFFF0000,
++	EPDC_TCE_HSCAN2_LINE_END_OFFSET = 16,
++	EPDC_TCE_HSCAN2_LINE_BEGIN_MASK = 0xFFF,
++	EPDC_TCE_HSCAN2_LINE_BEGIN_OFFSET = 0,
++
++/* EPDC_TCE_VSCAN field values */
++	EPDC_TCE_VSCAN_FRAME_END_MASK = 0xFF0000,
++	EPDC_TCE_VSCAN_FRAME_END_OFFSET = 16,
++	EPDC_TCE_VSCAN_FRAME_BEGIN_MASK = 0xFF00,
++	EPDC_TCE_VSCAN_FRAME_BEGIN_OFFSET = 8,
++	EPDC_TCE_VSCAN_FRAME_SYNC_MASK = 0xFF,
++	EPDC_TCE_VSCAN_FRAME_SYNC_OFFSET = 0,
++
++/* EPDC_TCE_OE field values */
++	EPDC_TCE_OE_SDOED_WIDTH_MASK = 0xFF000000,
++	EPDC_TCE_OE_SDOED_WIDTH_OFFSET = 24,
++	EPDC_TCE_OE_SDOED_DLY_MASK = 0xFF0000,
++	EPDC_TCE_OE_SDOED_DLY_OFFSET = 16,
++	EPDC_TCE_OE_SDOEZ_WIDTH_MASK = 0xFF00,
++	EPDC_TCE_OE_SDOEZ_WIDTH_OFFSET = 8,
++	EPDC_TCE_OE_SDOEZ_DLY_MASK = 0xFF,
++	EPDC_TCE_OE_SDOEZ_DLY_OFFSET = 0,
++
++/* EPDC_TCE_POLARITY field values */
++	EPDC_TCE_POLARITY_GDSP_POL_ACTIVE_HIGH = 0x10,
++	EPDC_TCE_POLARITY_GDOE_POL_ACTIVE_HIGH = 0x8,
++	EPDC_TCE_POLARITY_SDOE_POL_ACTIVE_HIGH = 0x4,
++	EPDC_TCE_POLARITY_SDLE_POL_ACTIVE_HIGH = 0x2,
++	EPDC_TCE_POLARITY_SDCE_POL_ACTIVE_HIGH = 0x1,
++
++/* EPDC_TCE_TIMING1 field values */
++	EPDC_TCE_TIMING1_SDLE_SHIFT_NONE = 0x00,
++	EPDC_TCE_TIMING1_SDLE_SHIFT_1 = 0x10,
++	EPDC_TCE_TIMING1_SDLE_SHIFT_2 = 0x20,
++	EPDC_TCE_TIMING1_SDLE_SHIFT_3 = 0x30,
++	EPDC_TCE_TIMING1_SDCLK_INVERT = 0x8,
++	EPDC_TCE_TIMING1_SDCLK_SHIFT_NONE = 0,
++	EPDC_TCE_TIMING1_SDCLK_SHIFT_1CYCLE = 1,
++	EPDC_TCE_TIMING1_SDCLK_SHIFT_2CYCLES = 2,
++	EPDC_TCE_TIMING1_SDCLK_SHIFT_3CYCLES = 3,
++
++/* EPDC_TCE_TIMING2 field values */
++	EPDC_TCE_TIMING2_GDCLK_HP_MASK = 0xFFFF0000,
++	EPDC_TCE_TIMING2_GDCLK_HP_OFFSET = 16,
++	EPDC_TCE_TIMING2_GDSP_OFFSET_MASK = 0xFFFF,
++	EPDC_TCE_TIMING2_GDSP_OFFSET_OFFSET = 0,
++
++/* EPDC_TCE_TIMING3 field values */
++	EPDC_TCE_TIMING3_GDOE_OFFSET_MASK = 0xFFFF0000,
++	EPDC_TCE_TIMING3_GDOE_OFFSET_OFFSET = 16,
++	EPDC_TCE_TIMING3_GDCLK_OFFSET_MASK = 0xFFFF,
++	EPDC_TCE_TIMING3_GDCLK_OFFSET_OFFSET = 0,
++
++/* EPDC_IRQ_MASK/EPDC_IRQ field values */
++	EPDC_IRQ_WB_CMPLT_IRQ = 0x10000,
++	EPDC_IRQ_LUT_COL_IRQ = 0x20000,
++	EPDC_IRQ_TCE_UNDERRUN_IRQ = 0x40000,
++	EPDC_IRQ_FRAME_END_IRQ = 0x80000,
++	EPDC_IRQ_BUS_ERROR_IRQ = 0x100000,
++	EPDC_IRQ_TCE_IDLE_IRQ = 0x200000,
++
++/* EPDC_STATUS_NEXTLUT field values */
++	EPDC_STATUS_NEXTLUT_NEXT_LUT_VALID = 0x100,
++	EPDC_STATUS_NEXTLUT_NEXT_LUT_MASK = 0xF,
++	EPDC_STATUS_NEXTLUT_NEXT_LUT_OFFSET = 0,
++
++/* EPDC_STATUS field values */
++	EPDC_STATUS_LUTS_UNDERRUN = 0x4,
++	EPDC_STATUS_LUTS_BUSY = 0x2,
++	EPDC_STATUS_WB_BUSY = 0x1,
++
++/* EPDC_DEBUG field values */
++	EPDC_DEBUG_UNDERRUN_RECOVER = 0x2,
++	EPDC_DEBUG_COLLISION_OFF = 0x1,
++
++/* EPDC_GPIO field values */
++	EPDC_GPIO_PWRCOM = 0x40,
++	EPDC_GPIO_PWRCTRL_MASK = 0x3C,
++	EPDC_GPIO_PWRCTRL_OFFSET = 2,
++	EPDC_GPIO_BDR_MASK = 0x3,
++	EPDC_GPIO_BDR_OFFSET = 0,
++};
++
++#endif	/* __EPDC_REGS_INCLUDED__ */
+diff --git a/drivers/video/fbdev/mxc_epdc_whitney.c b/drivers/video/fbdev/mxc_epdc_whitney.c
+new file mode 100644
+index 0000000..6b2fa08
+--- /dev/null
++++ b/drivers/video/fbdev/mxc_epdc_whitney.c
+@@ -0,0 +1,1174 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Amazon Kindle Touch (D01200 / board Whitney) i.MX50 EPDC framebuffer driver.
++ *
++ * Ported from the Amazon GPL release 5.3.2.1 linux-2.6.31 driver
++ * drivers/video/mxc/mxc_epdc_fb.c (Copyright Freescale Semiconductor and
++ * Amazon Technologies).  The original driver used the i.MX PxP DMA engine to
++ * convert and rotate the 8-bit framebuffer into the EPDC update buffer.  This
++ * port performs that conversion in software and drives the EPDC
++ * synchronously, since mainline Linux has neither an EPDC driver nor a PxP
++ * dmaengine API.  It is intentionally a bring-up driver for the Kindle Touch
++ * panel (ED060SCG 800x600 native, 600x800 rotated framebuffer, 25C built-in
++ * waveform).
++ */
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/platform_device.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/io.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/mutex.h>
++#include <linux/regulator/consumer.h>
++#include <linux/firmware.h>
++#include <linux/dma-mapping.h>
++#include <linux/vmalloc.h>
++#include <linux/mm.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/fb.h>
++#include <uapi/linux/mxcfb.h>
++
++#include "epdc_regs.h"
++
++void __iomem *epdc_base;
++
++#define DRIVER_NAME		"mxc_epdc_fb"
++#define EPDC_WAVEFORM_FW	"builtin_wrf.bin"
++
++#define PANEL_W			800
++#define PANEL_H			600
++#define FB_W			600
++#define FB_H			800
++#define FB_VIRT_W		ALIGN(FB_W, 32)
++#define FB_VIRT_H		(ALIGN(FB_H, 128) * FB_NUM_SCREENS)
++#define FB_NUM_SCREENS		4
++
++#define EPDC_MAX_PIX_SIZE	544768	/* PAGE_ALIGN(608 * 896) */
++#define EPDC_MAP_SIZE		(EPDC_MAX_PIX_SIZE * FB_NUM_SCREENS)
++#define EPDC_WB_SIZE		(PANEL_W * PANEL_H * 2)
++#define EPDC_WAVEFORM_DATA_OFFS	50
++#define EPDC_TEMP_INDEX		0
++#define EPDC_VCOM_UV		2050000
++
++#define EPDC_IRQ_WB		EPDC_IRQ_WB_CMPLT_IRQ
++
++struct waveform_data_header {
++	unsigned int wi0;
++	unsigned int wi1;
++	unsigned int wi2;
++	unsigned int wi3;
++	unsigned int wi4;
++	unsigned int wi5;
++	unsigned int wi6;
++	unsigned int xwia:24;
++	unsigned int cs1:8;
++	unsigned int wmta:24;
++	unsigned int fvsn:8;
++	unsigned int luts:8;
++	unsigned int mc:8;
++	unsigned int trc:8;
++	unsigned int reserved0_0:8;
++	unsigned int eb:8;
++	unsigned int sb:8;
++	unsigned int reserved0_1:8;
++	unsigned int reserved0_2:8;
++	unsigned int reserved0_3:8;
++	unsigned int reserved0_4:8;
++	unsigned int reserved0_5:8;
++	unsigned int cs2:8;
++};
++
++struct epdc_fb {
++	struct device *dev;
++	struct fb_info *info;
++	struct mutex lock;
++	struct clk *pll_clk;
++	void __iomem *ccm;
++
++	struct regulator *vposneg;
++	struct regulator *vcom;
++
++	void *fb_mem;
++	dma_addr_t wf_phys;
++	void *wf_virt;
++	size_t wf_size;
++	dma_addr_t wb_phys;
++	void *wb_virt;
++	dma_addr_t upd_phys;
++	void *upd_virt;
++
++	bool powered;
++	bool hw_ready;
++	bool use_cmap;
++	u8 lut_map[256];
++
++	struct mxcfb_waveform_modes wv_modes;
++	u32 pseudo_palette[16];
++
++	unsigned int fb_offset;
++	int blank;
++	int pwrdown_delay;
++	int pause;
++};
++
++static const struct mxcfb_waveform_modes default_wv_modes = {
++	.mode_init	= 0,
++	.mode_du	= 1,
++	.mode_gc4	= 2,
++	.mode_gc8	= 2,
++	.mode_gc16	= 2,
++	.mode_gc16_fast	= 2,
++	.mode_gc32	= 2,
++	.mode_gl16	= 2,
++	.mode_gl16_fast	= 2,
++	.mode_a2	= 1,
++	.mode_du4	= 2,
++};
++
++static inline void epdc_clear_interrupts(void)
++{
++	writel(0, EPDC_IRQ_CLEAR);
++	writel(0, EPDC_IRQ_MASK);
++	writel(0, EPDC_IRQ);
++}
++
++static inline void epdc_set_temp(u32 temp)
++{
++	writel(temp, EPDC_TEMP);
++}
++
++static inline bool epdc_is_lut_active(u32 lut_num)
++{
++	return !!(readl(EPDC_STATUS_LUTS) & (1u << lut_num));
++}
++
++static void epdc_submit_update_regs(u32 lut_num, u32 waveform_mode,
++				    u32 update_mode, bool use_fixed,
++				    u8 fixed_pixel)
++{
++	u32 reg_val = 0;
++
++	if (use_fixed) {
++		reg_val = ((fixed_pixel << EPDC_UPD_FIXED_FIXNP_OFFSET) &
++			   EPDC_UPD_FIXED_FIXNP_MASK) |
++			  EPDC_UPD_FIXED_FIXNP_EN;
++		writel(reg_val, EPDC_UPD_FIXED);
++		reg_val = EPDC_UPD_CTRL_USE_FIXED;
++	} else {
++		writel(0, EPDC_UPD_FIXED);
++	}
++
++	reg_val |= ((lut_num << EPDC_UPD_CTRL_LUT_SEL_OFFSET) &
++		    EPDC_UPD_CTRL_LUT_SEL_MASK) |
++		   ((waveform_mode << EPDC_UPD_CTRL_WAVEFORM_MODE_OFFSET) &
++		    EPDC_UPD_CTRL_WAVEFORM_MODE_MASK) |
++		   (update_mode & 0xff);
++
++	writel(reg_val, EPDC_UPD_CTRL);
++}
++
++static void epdc_set_horizontal_timing(u32 horiz_start, u32 horiz_end,
++				       u32 hsync_width, u32 hsync_line_length)
++{
++	u32 reg_val;
++
++	reg_val = ((hsync_width << EPDC_TCE_HSCAN1_LINE_SYNC_WIDTH_OFFSET) &
++		   EPDC_TCE_HSCAN1_LINE_SYNC_WIDTH_MASK) |
++		  ((hsync_line_length << EPDC_TCE_HSCAN1_LINE_SYNC_OFFSET) &
++		   EPDC_TCE_HSCAN1_LINE_SYNC_MASK);
++	writel(reg_val, EPDC_TCE_HSCAN1);
++
++	reg_val = ((horiz_start << EPDC_TCE_HSCAN2_LINE_BEGIN_OFFSET) &
++		   EPDC_TCE_HSCAN2_LINE_BEGIN_MASK) |
++		  ((horiz_end << EPDC_TCE_HSCAN2_LINE_END_OFFSET) &
++		   EPDC_TCE_HSCAN2_LINE_END_MASK);
++	writel(reg_val, EPDC_TCE_HSCAN2);
++}
++
++static void epdc_set_vertical_timing(u32 vert_start, u32 vert_end,
++				     u32 vsync_width)
++{
++	u32 reg_val;
++
++	reg_val = ((vert_start << EPDC_TCE_VSCAN_FRAME_BEGIN_OFFSET) &
++		   EPDC_TCE_VSCAN_FRAME_BEGIN_MASK) |
++		  ((vert_end << EPDC_TCE_VSCAN_FRAME_END_OFFSET) &
++		   EPDC_TCE_VSCAN_FRAME_END_MASK) |
++		  ((vsync_width << EPDC_TCE_VSCAN_FRAME_SYNC_OFFSET) &
++		   EPDC_TCE_VSCAN_FRAME_SYNC_MASK);
++	writel(reg_val, EPDC_TCE_VSCAN);
++}
++
++/*
++ * Panel mode "E60_V220_WJ" from the Amazon mx50_yoshi board file.
++ * Native resolution 800x600, refresh 85 Hz, pixclock 32 MHz.
++ */
++static void epdc_init_settings(struct epdc_fb *fb)
++{
++	u32 reg_val;
++	int i;
++
++	/* Reset */
++	writel(EPDC_CTRL_SFTRST, EPDC_CTRL_SET);
++	for (i = 0; i < 1000; i++) {
++		if (readl(EPDC_CTRL) & EPDC_CTRL_CLKGATE)
++			break;
++		udelay(10);
++	}
++	if (!(readl(EPDC_CTRL) & EPDC_CTRL_CLKGATE))
++		dev_warn(fb->dev, "SFTRST did not set CLKGATE (ctrl=0x%x)\n",
++			 readl(EPDC_CTRL));
++
++	writel(EPDC_CTRL_SFTRST, EPDC_CTRL_CLEAR);
++	writel(EPDC_CTRL_CLKGATE, EPDC_CTRL_CLEAR);
++	for (i = 0; i < 1000; i++) {
++		if (!(readl(EPDC_CTRL) &
++		      (EPDC_CTRL_SFTRST | EPDC_CTRL_CLKGATE)))
++			break;
++		udelay(10);
++	}
++
++	/* EPDC_CTRL: no data swizzling */
++	reg_val = readl(EPDC_CTRL);
++	reg_val &= ~(EPDC_CTRL_UPD_DATA_SWIZZLE_MASK |
++		     EPDC_CTRL_LUT_DATA_SWIZZLE_MASK);
++	reg_val |= EPDC_CTRL_UPD_DATA_SWIZZLE_NO_SWAP |
++		   EPDC_CTRL_LUT_DATA_SWIZZLE_NO_SWAP;
++	writel(reg_val, EPDC_CTRL_SET);
++
++	/* EPDC_FORMAT: 2bit TFT, 4bit buffer pixel format P4N */
++	reg_val = EPDC_FORMAT_TFT_PIXEL_FORMAT_2BIT |
++		  EPDC_FORMAT_BUF_PIXEL_FORMAT_P4N |
++		  ((0x0 << EPDC_FORMAT_DEFAULT_TFT_PIXEL_OFFSET) &
++		   EPDC_FORMAT_DEFAULT_TFT_PIXEL_MASK);
++	writel(reg_val, EPDC_FORMAT);
++
++	/* EPDC_FIFOCTRL */
++	reg_val = ((100 << EPDC_FIFOCTRL_FIFO_INIT_LEVEL_OFFSET) &
++		   EPDC_FIFOCTRL_FIFO_INIT_LEVEL_MASK) |
++		  ((200 << EPDC_FIFOCTRL_FIFO_H_LEVEL_OFFSET) &
++		   EPDC_FIFOCTRL_FIFO_H_LEVEL_MASK) |
++		  ((100 << EPDC_FIFOCTRL_FIFO_L_LEVEL_OFFSET) &
++		   EPDC_FIFOCTRL_FIFO_L_LEVEL_MASK);
++	writel(reg_val, EPDC_FIFOCTRL);
++
++	epdc_set_temp(EPDC_TEMP_INDEX);
++
++	/* Screen resolution */
++	reg_val = (PANEL_H << EPDC_RES_VERTICAL_OFFSET) | PANEL_W;
++	writel(reg_val, EPDC_RES);
++
++	/*
++	 * EPDC_TCE_CTRL:
++	 * VSCAN_HOLDOFF = 4, VCOM_MODE = manual, PIXELS_PER_SDCLK = 4
++	 */
++	reg_val = ((4 << EPDC_TCE_CTRL_VSCAN_HOLDOFF_OFFSET) &
++		   EPDC_TCE_CTRL_VSCAN_HOLDOFF_MASK) |
++		  EPDC_TCE_CTRL_PIXELS_PER_SDCLK_4;
++	writel(reg_val, EPDC_TCE_CTRL);
++
++	/* E60_V220_WJ margins: 17, 172, 4, 18; hsync 15, vsync 4 */
++	epdc_set_horizontal_timing(17, 172, 15, 15);
++	epdc_set_vertical_timing(4, 18, 4);
++
++	/* EPDC_TCE_OE: sdoed 10/20, sdoez 10/20 */
++	reg_val = ((10 << EPDC_TCE_OE_SDOED_WIDTH_OFFSET) &
++		   EPDC_TCE_OE_SDOED_WIDTH_MASK) |
++		  ((20 << EPDC_TCE_OE_SDOED_DLY_OFFSET) &
++		   EPDC_TCE_OE_SDOED_DLY_MASK) |
++		  ((10 << EPDC_TCE_OE_SDOEZ_WIDTH_OFFSET) &
++		   EPDC_TCE_OE_SDOEZ_WIDTH_MASK) |
++		  ((20 << EPDC_TCE_OE_SDOEZ_DLY_OFFSET) &
++		   EPDC_TCE_OE_SDOEZ_DLY_MASK);
++	writel(reg_val, EPDC_TCE_OE);
++
++	writel(0x0, EPDC_TCE_TIMING1);
++
++	reg_val = ((425 << EPDC_TCE_TIMING2_GDCLK_HP_OFFSET) &
++		   EPDC_TCE_TIMING2_GDCLK_HP_MASK) |
++		  ((20 << EPDC_TCE_TIMING2_GDSP_OFFSET_OFFSET) &
++		   EPDC_TCE_TIMING2_GDSP_OFFSET_MASK);
++	writel(reg_val, EPDC_TCE_TIMING2);
++
++	reg_val = ((0 << EPDC_TCE_TIMING3_GDOE_OFFSET_OFFSET) &
++		   EPDC_TCE_TIMING3_GDOE_OFFSET_MASK) |
++		  ((17 << EPDC_TCE_TIMING3_GDCLK_OFFSET_OFFSET) &
++		   EPDC_TCE_TIMING3_GDCLK_OFFSET_MASK);
++	writel(reg_val, EPDC_TCE_TIMING3);
++
++	/* EPDC_TCE_SDCFG: one CE, SDCLK_HOLD, SDSHR, FLIP_PIXELS */
++	reg_val = EPDC_TCE_SDCFG_SDCLK_HOLD | EPDC_TCE_SDCFG_SDSHR |
++		  ((1 << EPDC_TCE_SDCFG_NUM_CE_OFFSET) &
++		   EPDC_TCE_SDCFG_NUM_CE_MASK) |
++		  EPDC_TCE_SDCFG_SDDO_REFORMAT_FLIP_PIXELS |
++		  ((PANEL_W << EPDC_TCE_SDCFG_PIXELS_PER_CE_OFFSET) &
++		   EPDC_TCE_SDCFG_PIXELS_PER_CE_MASK);
++	writel(reg_val, EPDC_TCE_SDCFG);
++
++	writel(EPDC_TCE_SDCFG_GDRL, EPDC_TCE_GDCFG);
++
++	reg_val = EPDC_TCE_POLARITY_SDLE_POL_ACTIVE_HIGH |
++		  EPDC_TCE_POLARITY_SDOE_POL_ACTIVE_HIGH |
++		  EPDC_TCE_POLARITY_GDOE_POL_ACTIVE_HIGH;
++	writel(reg_val, EPDC_TCE_POLARITY);
++
++	writel(EPDC_IRQ_TCE_UNDERRUN_IRQ, EPDC_IRQ_MASK);
++
++	/* EPDC_GPIO: PWRCOM, PWRCTRL and BDR low */
++	reg_val = readl(EPDC_GPIO) &
++		  ~(EPDC_GPIO_PWRCOM | EPDC_GPIO_PWRCTRL_MASK |
++		    EPDC_GPIO_BDR_MASK);
++	writel(reg_val, EPDC_GPIO);
++}
++
++static void epdc_configure_clocks(struct epdc_fb *fb)
++{
++	unsigned long parent_rate = 800000000;
++	u32 pll_rate, reg, div, i;
++	u32 pix_rate;
++
++	if (fb->pll_clk) {
++		pll_rate = clk_get_rate(fb->pll_clk);
++		if (pll_rate)
++			parent_rate = pll_rate;
++	}
++
++	/* CCGR6: enable EPDC PIX (CG5) and EPDC AXI (CG8) gates */
++	reg = readl(fb->ccm + 0x80);
++	reg &= ~((0x3 << 10) | (0x3 << 16));
++	reg |= (0x3 << 10) | (0x3 << 16);
++	writel(reg, fb->ccm + 0x80);
++
++	/* CLKSEQ_BYPASS: select pll1_sw (mux 2) for EPDC AXI and PIX */
++	reg = readl(fb->ccm + 0x90);
++	reg &= ~((0x3 << 4) | (0x3 << 12));
++	reg |= (2 << 4) | (2 << 12);
++	writel(reg, fb->ccm + 0x90);
++
++	/* EPDC_AXI: 200 MHz, clock on + auto-slow divider (5) */
++	div = DIV_ROUND_UP(parent_rate, 200000000);
++	if (div < 1)
++		div = 1;
++	if (div > 63)
++		div = 63;
++	reg = readl(fb->ccm + 0xa8);
++	reg &= ~0x3f;
++	reg |= (div & 0x3f) | (0x3 << 30) | (1 << 9) | (5 << 6);
++	writel(reg, fb->ccm + 0xa8);
++	for (i = 0; i < 1000; i++) {
++		if (!(readl(fb->ccm + 0x8c) & (1 << 4)))
++			break;
++		udelay(10);
++	}
++
++	/* EPDC_PIX: 32 MHz */
++	div = DIV_ROUND_UP(parent_rate, 32000000);
++	if (div < 1)
++		div = 1;
++	if (div > 8191)
++		div = 8191;
++	reg = readl(fb->ccm + 0xa0);
++	reg &= ~((0x3 << 12) | 0xfff);
++	reg |= (1 << 12) | (div & 0xfff) | (0x3 << 30);
++	writel(reg, fb->ccm + 0xa0);
++	for (i = 0; i < 1000; i++) {
++		if (!(readl(fb->ccm + 0x8c) & (1 << 8)))
++			break;
++		udelay(10);
++	}
++
++	pix_rate = parent_rate / div;
++	dev_info(fb->dev,
++		 "EPDC clocks: pll1=%lu Hz, axi_div=%u, pix_div=%u (%u Hz)\n",
++		 parent_rate, DIV_ROUND_UP(parent_rate, 200000000),
++		 div, (unsigned int)pix_rate);
++}
++
++static int epdc_wait_lut(struct epdc_fb *fb, unsigned int lut,
++			 unsigned int timeout_ms, const char *tag)
++{
++	unsigned long timeout = jiffies + msecs_to_jiffies(timeout_ms);
++	bool wb_seen = false, lut_seen = false;
++	u32 irq = 0;
++
++	while (time_before(jiffies, timeout)) {
++		irq = readl(EPDC_IRQ);
++		if (irq & EPDC_IRQ_WB)
++			wb_seen = true;
++		if (irq & (1u << lut))
++			lut_seen = true;
++		if (irq & EPDC_IRQ_TCE_UNDERRUN_IRQ) {
++			dev_warn(fb->dev, "%s: TCE underrun\n", tag);
++			writel(EPDC_IRQ_TCE_UNDERRUN_IRQ, EPDC_IRQ_CLEAR);
++		}
++		if (lut_seen && !epdc_is_lut_active(lut))
++			break;
++		usleep_range(1000, 2000);
++	}
++
++	if (!(irq & EPDC_IRQ_TCE_UNDERRUN_IRQ))
++		irq = readl(EPDC_IRQ);
++	if (irq & (1u << lut))
++		lut_seen = true;
++
++	writel((1u << lut) | EPDC_IRQ_WB | EPDC_IRQ_TCE_UNDERRUN_IRQ,
++	       EPDC_IRQ_CLEAR);
++	writel((1u << lut) | EPDC_IRQ_WB, EPDC_IRQ_MASK_CLEAR);
++
++	if (!lut_seen) {
++		dev_err(fb->dev,
++			"%s timeout: irq=0x%x status=0x%x luts=0x%x wb=%d\n",
++			tag, irq, readl(EPDC_STATUS), readl(EPDC_STATUS_LUTS),
++			wb_seen);
++		return -ETIMEDOUT;
++	}
++	return 0;
++}
++
++static int epdc_submit_update(struct epdc_fb *fb, dma_addr_t addr,
++			      u32 left, u32 top, u32 width, u32 height,
++			      u32 waveform_mode, u32 update_mode, bool use_fixed,
++			      u8 fixed_pixel, unsigned int timeout_ms,
++			      const char *tag)
++{
++	unsigned long start = jiffies;
++	int ret;
++
++	writel((1u << 0) | EPDC_IRQ_WB, EPDC_IRQ_MASK_SET);
++	writel((1u << 0) | EPDC_IRQ_WB | EPDC_IRQ_TCE_UNDERRUN_IRQ,
++	       EPDC_IRQ_CLEAR);
++
++	writel(addr, EPDC_UPD_ADDR);
++	writel((top << EPDC_UPD_CORD_YCORD_OFFSET) | left, EPDC_UPD_CORD);
++	writel((height << EPDC_UPD_SIZE_HEIGHT_OFFSET) | width,
++	       EPDC_UPD_SIZE);
++	epdc_set_temp(EPDC_TEMP_INDEX);
++
++	epdc_submit_update_regs(0, waveform_mode, update_mode, use_fixed,
++				fixed_pixel);
++
++	ret = epdc_wait_lut(fb, 0, timeout_ms, tag);
++	if (!ret)
++		dev_dbg(fb->dev,
++			"%s done in %u ms (wf=%u upd=%u %ux%u@%u,%u)\n",
++			tag, jiffies_to_msecs(jiffies - start), waveform_mode,
++			update_mode, width, height, left, top);
++	return ret;
++}
++
++static void epdc_enable_ccm_gates(struct epdc_fb *fb)
++{
++	u32 reg;
++
++	/*
++	 * The generic i.MX5 clock driver registers CCGR6 CG5 as
++	 * "ipu_di0_gate" (which i.MX50 does not have) and
++	 * clk_disable_unused() clears it after late_initcall.  EPDC_PIX uses
++	 * that same gate, so make sure both EPDC gates are enabled whenever
++	 * the controller is powered up.
++	 */
++	reg = readl(fb->ccm + 0x80);
++	reg &= ~((0x3 << 10) | (0x3 << 16));
++	reg |= (0x3 << 10) | (0x3 << 16);
++	writel(reg, fb->ccm + 0x80);
++}
++
++static int epdc_powerup(struct epdc_fb *fb)
++{
++	int ret;
++
++	if (fb->powered)
++		return 0;
++
++	epdc_enable_ccm_gates(fb);
++	writel(EPDC_CTRL_CLKGATE, EPDC_CTRL_CLEAR);
++
++	ret = regulator_enable(fb->vposneg);
++	if (ret) {
++		dev_err(fb->dev, "failed to enable vposneg: %d\n", ret);
++		writel(EPDC_CTRL_CLKGATE, EPDC_CTRL_SET);
++		return ret;
++	}
++
++	ret = regulator_set_voltage(fb->vcom, EPDC_VCOM_UV, EPDC_VCOM_UV);
++	if (ret)
++		dev_warn(fb->dev, "failed to set VCOM %d uV: %d\n",
++			 EPDC_VCOM_UV, ret);
++
++	/* Enable VCOM output through EPDC_GPIO.PWRCOM (pin is EPDC muxed) */
++	writel(readl(EPDC_GPIO) | EPDC_GPIO_PWRCOM, EPDC_GPIO);
++
++	fb->powered = true;
++	dev_dbg(fb->dev, "EPDC powerup (vposneg=on, vcom=%duV, gpio=0x%x)\n",
++		EPDC_VCOM_UV, readl(EPDC_GPIO));
++	return 0;
++}
++
++static void epdc_powerdown(struct epdc_fb *fb)
++{
++	if (!fb->powered)
++		return;
++
++	writel(readl(EPDC_GPIO) & ~EPDC_GPIO_PWRCOM, EPDC_GPIO);
++	regulator_disable(fb->vposneg);
++	writel(EPDC_CTRL_CLKGATE, EPDC_CTRL_SET);
++	fb->powered = false;
++	dev_dbg(fb->dev, "EPDC powerdown\n");
++}
++
++static int epdc_draw_mode0(struct epdc_fb *fb)
++{
++	int ret;
++
++	writel(fb->wf_phys, EPDC_WVADDR);
++	writel(fb->wb_phys, EPDC_WB_ADDR);
++
++	ret = epdc_submit_update(fb, fb->upd_phys, 0, 0, PANEL_W, PANEL_H,
++				 fb->wv_modes.mode_init, UPDATE_MODE_FULL,
++				 true, 0, 5000, "mode0 init");
++	if (ret)
++		dev_err(fb->dev, "mode0 init failed: %d\n", ret);
++	return ret;
++}
++
++static int epdc_hw_init(struct epdc_fb *fb)
++{
++	int ret;
++
++	epdc_configure_clocks(fb);
++
++	dev_info(fb->dev, "EPDC_VERSION=0x%08x CTRL=0x%08x\n",
++		 readl(EPDC_VERSION), readl(EPDC_CTRL));
++
++	epdc_init_settings(fb);
++	writel(fb->wf_phys, EPDC_WVADDR);
++	writel(fb->wb_phys, EPDC_WB_ADDR);
++
++	ret = epdc_powerup(fb);
++	if (ret)
++		return ret;
++
++	ret = epdc_draw_mode0(fb);
++	epdc_powerdown(fb);
++	if (ret)
++		return ret;
++
++	fb->hw_ready = true;
++	return 0;
++}
++
++static int epdc_convert_framebuffer(struct epdc_fb *fb, u32 flags)
++{
++	struct fb_info *info = fb->info;
++	u8 *src = (u8 *)info->screen_buffer + fb->fb_offset;
++	u8 *dst = fb->upd_virt;
++	bool invert = (info->var.grayscale == GRAYSCALE_8BIT_INVERTED);
++	int x, y;
++
++	if (flags & EPDC_FLAG_ENABLE_INVERSION)
++		invert = !invert;
++	if (flags & EPDC_FLAG_FORCE_MONOCHROME)
++		dev_warn_ratelimited(fb->dev,
++				     "FORCE_MONOCHROME not fully supported\n");
++	if (flags & EPDC_FLAG_USE_ALT_BUFFER)
++		dev_warn_ratelimited(fb->dev,
++				     "alternate buffer update requested, using fb\n");
++
++	/*
++	 * Rotate the 600x800 framebuffer clockwise into the 800x600 native
++	 * panel: panel_x = PANEL_W - 1 - fb_y, panel_y = fb_x.  The EPDC
++	 * update buffer is stored row-major in panel coordinates.
++	 */
++	for (y = 0; y < FB_H; y++) {		/* framebuffer rows (fb_y) */
++		const u8 *srow = src + y * FB_VIRT_W;
++		int panel_x = PANEL_W - 1 - y;
++
++		for (x = 0; x < FB_W; x++) {	/* framebuffer cols (fb_x) */
++			int val = srow[x];
++
++			if (invert)
++				val = 255 - val;
++			if (flags & EPDC_FLAG_FORCE_MONOCHROME)
++				val = val < 128 ? 0 : 255;
++			if ((flags & EPDC_FLAG_USE_CMAP) || fb->use_cmap)
++				val = fb->lut_map[val & 0xff];
++			dst[x * PANEL_W + panel_x] = val & 0xff;
++		}
++	}
++	return 0;
++}
++
++static u32 epdc_map_waveform_mode(struct epdc_fb *fb, u32 mode)
++{
++	switch (mode) {
++	case WAVEFORM_MODE_INIT:
++		return fb->wv_modes.mode_init;
++	case WAVEFORM_MODE_AUTO:
++		/* Always use GC16 for automatic updates in this bring-up driver */
++		return fb->wv_modes.mode_gc16;
++	case WAVEFORM_MODE_DU:
++		return fb->wv_modes.mode_du;
++	case WAVEFORM_MODE_GC16:
++		return fb->wv_modes.mode_gc16;
++	case WAVEFORM_MODE_GC16_FAST:
++		return fb->wv_modes.mode_gc16_fast;
++	case WAVEFORM_MODE_A2:
++		return fb->wv_modes.mode_a2;
++	case WAVEFORM_MODE_GL16:
++		return fb->wv_modes.mode_gl16;
++	case WAVEFORM_MODE_GL16_FAST:
++		return fb->wv_modes.mode_gl16_fast;
++	case WAVEFORM_MODE_DU4:
++		return fb->wv_modes.mode_du4;
++	default:
++		return fb->wv_modes.mode_gc16;
++	}
++}
++
++static int epdc_update_full(struct epdc_fb *fb, u32 waveform_mode, u32 flags,
++			    const char *tag)
++{
++	u32 mode;
++	int ret;
++
++	mutex_lock(&fb->lock);
++	if (!fb->hw_ready) {
++		ret = -EINVAL;
++		goto out;
++	}
++
++	ret = epdc_powerup(fb);
++	if (ret)
++		goto out;
++
++	epdc_convert_framebuffer(fb, flags);
++	mode = epdc_map_waveform_mode(fb, waveform_mode);
++	ret = epdc_submit_update(fb, fb->upd_phys, 0, 0, PANEL_W, PANEL_H,
++				 mode, UPDATE_MODE_FULL, false, 0,
++				 15000, tag);
++	epdc_powerdown(fb);
++out:
++	mutex_unlock(&fb->lock);
++	return ret;
++}
++
++static int epdc_fb_check_var(struct fb_var_screeninfo *var,
++			     struct fb_info *info)
++{
++	if (!var->xres)
++		var->xres = FB_W;
++	if (!var->yres)
++		var->yres = FB_H;
++
++	if (var->xres_virtual < var->xoffset + var->xres)
++		var->xres_virtual = var->xoffset + var->xres;
++	if (var->yres_virtual < var->yoffset + var->yres)
++		var->yres_virtual = var->yoffset + var->yres;
++
++	if (var->bits_per_pixel != 8)
++		return -EINVAL;
++
++	var->red.offset = 0;
++	var->red.length = 8;
++	var->red.msb_right = 0;
++	var->green.offset = 0;
++	var->green.length = 8;
++	var->green.msb_right = 0;
++	var->blue.offset = 0;
++	var->blue.length = 8;
++	var->blue.msb_right = 0;
++	var->transp.length = 0;
++	var->transp.offset = 0;
++	var->transp.msb_right = 0;
++
++	switch (var->rotate) {
++	case FB_ROTATE_UR:
++	case FB_ROTATE_UD:
++		var->xres = PANEL_W;
++		var->yres = PANEL_H;
++		break;
++	case FB_ROTATE_CW:
++	case FB_ROTATE_CCW:
++		var->xres = PANEL_H;
++		var->yres = PANEL_W;
++		break;
++	default:
++		var->rotate = FB_ROTATE_CW;
++		var->xres = PANEL_H;
++		var->yres = PANEL_W;
++		break;
++	}
++
++	var->xres_virtual = ALIGN(var->xres, 32);
++	var->yres_virtual = ALIGN(var->yres, 128) * FB_NUM_SCREENS;
++	var->height = -1;
++	var->width = -1;
++	return 0;
++}
++
++static int epdc_fb_set_fix(struct fb_info *info)
++{
++	info->fix.line_length = info->var.xres_virtual *
++				info->var.bits_per_pixel / 8;
++	info->fix.type = FB_TYPE_PACKED_PIXELS;
++	info->fix.accel = FB_ACCEL_NONE;
++	info->fix.visual = info->var.grayscale ? FB_VISUAL_STATIC_PSEUDOCOLOR :
++						 FB_VISUAL_TRUECOLOR;
++	info->fix.xpanstep = 0;
++	info->fix.ypanstep = 0;
++	info->fix.ywrapstep = 0;
++	return 0;
++}
++
++static int epdc_fb_set_par(struct fb_info *info)
++{
++	struct epdc_fb *fb = info->par;
++
++	fb->fb_offset = (info->var.yoffset * info->var.xres_virtual +
++			 info->var.xoffset) * info->var.bits_per_pixel / 8;
++	epdc_fb_set_fix(info);
++	return 0;
++}
++
++static int epdc_fb_setcolreg(unsigned int regno, unsigned int red,
++			     unsigned int green, unsigned int blue,
++			     unsigned int transp, struct fb_info *info)
++{
++	return regno < 16 ? 0 : -EINVAL;
++}
++
++static int epdc_fb_setcmap(struct fb_cmap *cmap, struct fb_info *info)
++{
++	struct epdc_fb *fb = info->par;
++	int len = min_t(int, cmap->len, 256);
++	int i;
++
++	for (i = 0; i < len; i++)
++		fb->lut_map[cmap->start + i] = cmap->red[i] & 0xff;
++	fb->use_cmap = false;
++	return 0;
++}
++
++static int epdc_fb_pan_display(struct fb_var_screeninfo *var,
++			       struct fb_info *info)
++{
++	struct epdc_fb *fb = info->par;
++	u_int bottom;
++
++	if (!var || var->xoffset != info->var.xoffset)
++		return -EINVAL;
++	bottom = var->yoffset + var->yres;
++	if (!(var->vmode & FB_VMODE_YWRAP))
++		bottom += 0;
++	if (bottom > info->var.yres_virtual)
++		return -EINVAL;
++
++	fb->fb_offset = (var->yoffset * var->xres_virtual + var->xoffset) *
++			var->bits_per_pixel / 8;
++	info->var.yoffset = var->yoffset;
++	info->var.xoffset = var->xoffset;
++	return 0;
++}
++
++static int epdc_fb_blank(int blank, struct fb_info *info)
++{
++	struct epdc_fb *fb = info->par;
++
++	if (blank == FB_BLANK_POWERDOWN) {
++		mutex_lock(&fb->lock);
++		epdc_powerdown(fb);
++		mutex_unlock(&fb->lock);
++	} else if (blank == FB_BLANK_UNBLANK) {
++		mutex_lock(&fb->lock);
++		epdc_powerup(fb);
++		mutex_unlock(&fb->lock);
++	}
++	fb->blank = blank;
++	return 0;
++}
++
++static int epdc_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
++{
++	return remap_vmalloc_range(vma, (void *)info->fix.smem_start,
++				   vma->vm_pgoff);
++}
++
++static int epdc_fb_ioctl(struct fb_info *info, unsigned int cmd,
++			 unsigned long arg)
++{
++	struct epdc_fb *fb = info->par;
++	void __user *argp = (void __user *)arg;
++	int ret = 0;
++
++	switch (cmd) {
++	case MXCFB_SET_WAVEFORM_MODES: {
++		struct mxcfb_waveform_modes modes;
++
++		if (copy_from_user(&modes, argp, sizeof(modes)))
++			return -EFAULT;
++		mutex_lock(&fb->lock);
++		fb->wv_modes = modes;
++		mutex_unlock(&fb->lock);
++		return 0;
++	}
++	case MXCFB_SET_TEMPERATURE:
++	case MXCFB_SET_AUTO_UPDATE_MODE:
++	case MXCFB_SET_UPDATE_SCHEME:
++	case MXCFB_CLEAR_UPDATE_QUEUE:
++	case MXCFB_SET_RESUME:
++		return 0;
++	case MXCFB_GET_TEMPERATURE:
++		return put_user(25, (int __user *)argp) ? -EFAULT : 0;
++	case MXCFB_SET_PAUSE:
++		fb->pause = 1;
++		return 0;
++	case MXCFB_GET_PAUSE:
++		return put_user(fb->pause, (int __user *)argp) ? -EFAULT : 0;
++	case MXCFB_SET_PWRDOWN_DELAY: {
++		int delay;
++
++		if (get_user(delay, (int __user *)argp))
++			return -EFAULT;
++		fb->pwrdown_delay = delay;
++		return 0;
++	}
++	case MXCFB_GET_PWRDOWN_DELAY:
++		return put_user(fb->pwrdown_delay, (int __user *)argp) ?
++			-EFAULT : 0;
++	case MXCFB_WAIT_FOR_UPDATE_COMPLETE:
++	case MXCFB_WAIT_FOR_UPDATE_SUBMISSION:
++		/* Updates are synchronous in this driver */
++		return 0;
++	case MXCFB_SEND_UPDATE: {
++		struct mxcfb_update_data upd;
++
++		if (copy_from_user(&upd, argp, sizeof(upd)))
++			return -EFAULT;
++		if (fb->pause)
++			return -EPERM;
++
++		dev_dbg(fb->dev,
++			"SEND_UPDATE region=%u,%u %ux%u wf=%u upd=%u flags=0x%x marker=%u temp=%d\n",
++			upd.update_region.left, upd.update_region.top,
++			upd.update_region.width, upd.update_region.height,
++			upd.waveform_mode, upd.update_mode, upd.flags,
++			upd.update_marker, upd.temp);
++
++		/* All updates are performed as full-screen updates for now */
++		ret = epdc_update_full(fb, upd.waveform_mode, upd.flags,
++				       "update");
++		if (ret == 0) {
++			upd.waveform_mode = epdc_map_waveform_mode(fb,
++								  upd.waveform_mode);
++			if (copy_to_user(argp, &upd, sizeof(upd)))
++				return -EFAULT;
++		}
++		return ret;
++	}
++	default:
++		return -ENOTTY;
++	}
++	return ret;
++}
++
++static void epdc_fb_destroy(struct fb_info *info);
++
++static const struct fb_ops epdc_fb_ops = {
++	.owner		= THIS_MODULE,
++	.fb_read	= fb_sys_read,
++	.fb_write	= fb_sys_write,
++	.fb_check_var	= epdc_fb_check_var,
++	.fb_set_par	= epdc_fb_set_par,
++	.fb_setcolreg	= epdc_fb_setcolreg,
++	.fb_setcmap	= epdc_fb_setcmap,
++	.fb_blank	= epdc_fb_blank,
++	.fb_pan_display	= epdc_fb_pan_display,
++	.fb_ioctl	= epdc_fb_ioctl,
++	.fb_mmap	= epdc_fb_mmap,
++	.fb_fillrect	= sys_fillrect,
++	.fb_copyarea	= sys_copyarea,
++	.fb_imageblit	= sys_imageblit,
++	.fb_destroy	= epdc_fb_destroy,
++};
++
++static void epdc_fb_destroy(struct fb_info *info)
++{
++	struct epdc_fb *fb = info->par;
++
++	if (fb->powered)
++		epdc_powerdown(fb);
++	if (fb->upd_virt)
++		dma_free_coherent(fb->dev, EPDC_MAX_PIX_SIZE, fb->upd_virt,
++				  fb->upd_phys);
++	if (fb->wb_virt)
++		dma_free_coherent(fb->dev, EPDC_WB_SIZE, fb->wb_virt,
++				  fb->wb_phys);
++	if (fb->wf_virt)
++		dma_free_coherent(fb->dev, fb->wf_size, fb->wf_virt, fb->wf_phys);
++	if (fb->fb_mem)
++		vfree(fb->fb_mem);
++	fb_dealloc_cmap(&info->cmap);
++	framebuffer_release(info);
++}
++
++static int epdc_load_waveform(struct epdc_fb *fb)
++{
++	const struct firmware *fw;
++	const struct waveform_data_header *wdh;
++	int ret;
++	u32 trt_entries, data_offs;
++
++	ret = request_firmware(&fw, EPDC_WAVEFORM_FW, fb->dev);
++	if (ret) {
++		dev_err(fb->dev, "request_firmware(%s) failed: %d\n",
++			EPDC_WAVEFORM_FW, ret);
++		return ret;
++	}
++
++	if (fw->size < sizeof(*wdh) + 2) {
++		dev_err(fb->dev, "waveform firmware too small: %zu\n", fw->size);
++		ret = -EINVAL;
++		goto out;
++	}
++
++	wdh = (const struct waveform_data_header *)fw->data;
++	trt_entries = wdh->trc + 1;
++	data_offs = sizeof(*wdh) + trt_entries + 1;
++	if (data_offs >= fw->size) {
++		dev_err(fb->dev, "bad waveform header (trc=%u size=%zu)\n",
++			wdh->trc, fw->size);
++		ret = -EINVAL;
++		goto out;
++	}
++
++	fb->wf_size = fw->size - data_offs;
++	fb->wf_virt = dma_alloc_coherent(fb->dev, fb->wf_size, &fb->wf_phys,
++					 GFP_KERNEL);
++	if (!fb->wf_virt) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	memcpy(fb->wf_virt, fw->data + data_offs, fb->wf_size);
++
++	dev_info(fb->dev,
++		 "waveform loaded: fw %zu bytes, trc=%u mode_version=%u data %zu bytes phys=0x%pad\n",
++		 fw->size, wdh->trc, wdh->fvsn, fb->wf_size, &fb->wf_phys);
++	ret = 0;
++out:
++	release_firmware(fw);
++	return ret;
++}
++
++static int epdc_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *ccm_np;
++	struct fb_info *info;
++	struct epdc_fb *fb;
++	int ret;
++
++	info = framebuffer_alloc(sizeof(*fb), dev);
++	if (!info)
++		return -ENOMEM;
++	fb = info->par;
++	fb->dev = dev;
++	fb->info = info;
++	mutex_init(&fb->lock);
++	fb->wv_modes = default_wv_modes;
++	fb->blank = FB_BLANK_UNBLANK;
++	fb->pwrdown_delay = -1;
++
++	epdc_base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(epdc_base)) {
++		ret = PTR_ERR(epdc_base);
++		epdc_base = NULL;
++		goto err_free;
++	}
++
++	ccm_np = of_find_compatible_node(NULL, NULL, "fsl,imx50-ccm");
++	if (!ccm_np) {
++		dev_err(dev, "failed to find CCM node\n");
++		ret = -ENODEV;
++		goto err_free;
++	}
++	fb->ccm = of_iomap(ccm_np, 0);
++	of_node_put(ccm_np);
++	if (!fb->ccm) {
++		dev_err(dev, "failed to map CCM\n");
++		ret = -ENOMEM;
++		goto err_free;
++	}
++
++	fb->pll_clk = devm_clk_get_optional(dev, NULL);
++	if (IS_ERR(fb->pll_clk)) {
++		ret = PTR_ERR(fb->pll_clk);
++		dev_err(dev, "failed to get reference clock: %d\n", ret);
++		goto err_ccm;
++	}
++
++	fb->vposneg = devm_regulator_get(dev, "vposneg");
++	if (IS_ERR(fb->vposneg)) {
++		ret = dev_err_probe(dev, PTR_ERR(fb->vposneg),
++				    "failed to get vposneg regulator\n");
++		goto err_ccm;
++	}
++	fb->vcom = devm_regulator_get(dev, "vcom");
++	if (IS_ERR(fb->vcom)) {
++		ret = dev_err_probe(dev, PTR_ERR(fb->vcom),
++				    "failed to get vcom regulator\n");
++		goto err_ccm;
++	}
++
++	if (!dev->dma_mask)
++		dev->dma_mask = &dev->coherent_dma_mask;
++	dev->coherent_dma_mask = DMA_BIT_MASK(32);
++
++	ret = epdc_load_waveform(fb);
++	if (ret)
++		goto err_ccm;
++
++	fb->wb_virt = dma_alloc_coherent(dev, EPDC_WB_SIZE, &fb->wb_phys,
++					 GFP_KERNEL);
++	if (!fb->wb_virt) {
++		ret = -ENOMEM;
++		goto err_wf;
++	}
++	fb->upd_virt = dma_alloc_coherent(dev, EPDC_MAX_PIX_SIZE,
++					  &fb->upd_phys, GFP_KERNEL);
++	if (!fb->upd_virt) {
++		ret = -ENOMEM;
++		goto err_wb;
++	}
++	memset(fb->upd_virt, 0, EPDC_MAX_PIX_SIZE);
++
++	fb->fb_mem = vmalloc_32_user(EPDC_MAP_SIZE);
++	if (!fb->fb_mem) {
++		ret = -ENOMEM;
++		goto err_upd;
++	}
++	memset(fb->fb_mem, 0xff, EPDC_MAP_SIZE);
++
++	info->screen_buffer = fb->fb_mem;
++	info->screen_size = EPDC_MAP_SIZE;
++	info->fbops = &epdc_fb_ops;
++	info->flags = FBINFO_VIRTFB | FBINFO_HWACCEL_DISABLED;
++	info->pseudo_palette = fb->pseudo_palette;
++	for (ret = 0; ret < 256; ret++)
++		fb->lut_map[ret] = ret;
++
++	info->var.xres = FB_W;
++	info->var.yres = FB_H;
++	info->var.xres_virtual = FB_VIRT_W;
++	info->var.yres_virtual = FB_VIRT_H;
++	info->var.xoffset = 0;
++	info->var.yoffset = 0;
++	info->var.bits_per_pixel = 8;
++	info->var.grayscale = GRAYSCALE_8BIT_INVERTED;
++	info->var.rotate = FB_ROTATE_CW;
++	info->var.red.offset = 0;
++	info->var.red.length = 8;
++	info->var.green.offset = 0;
++	info->var.green.length = 8;
++	info->var.blue.offset = 0;
++	info->var.blue.length = 8;
++	info->var.transp.length = 0;
++	info->var.pixclock = 32000000;
++	info->var.left_margin = 17;
++	info->var.right_margin = 172;
++	info->var.upper_margin = 4;
++	info->var.lower_margin = 18;
++	info->var.hsync_len = 15;
++	info->var.vsync_len = 4;
++	info->var.vmode = FB_VMODE_NONINTERLACED;
++	info->var.activate = FB_ACTIVATE_NOW;
++
++	strcpy(info->fix.id, DRIVER_NAME);
++	info->fix.smem_start = (unsigned long)fb->fb_mem;
++	info->fix.smem_len = EPDC_MAP_SIZE;
++	info->fix.type = FB_TYPE_PACKED_PIXELS;
++	info->fix.visual = FB_VISUAL_STATIC_PSEUDOCOLOR;
++	info->fix.line_length = FB_VIRT_W;
++	info->fix.accel = FB_ACCEL_NONE;
++	info->fix.xpanstep = 0;
++	info->fix.ypanstep = 0;
++	info->fix.ywrapstep = 0;
++
++	ret = fb_alloc_cmap(&info->cmap, 256, 0);
++	if (ret)
++		goto err_fb;
++
++	ret = epdc_hw_init(fb);
++	if (ret) {
++		dev_err(dev, "EPDC hardware initialization failed: %d\n", ret);
++		goto err_cmap;
++	}
++
++	ret = register_framebuffer(info);
++	if (ret) {
++		dev_err(dev, "register_framebuffer failed: %d\n", ret);
++		goto err_cmap;
++	}
++	platform_set_drvdata(pdev, fb);
++
++	dev_info(dev,
++		 "registered fb0: %ux%u (virtual %ux%u), 8bpp, stride %u, map %u bytes\n",
++		 info->var.xres, info->var.yres, info->var.xres_virtual,
++		 info->var.yres_virtual, info->fix.line_length, EPDC_MAP_SIZE);
++
++	/* Show a white screen (fb value 0 in INVERTED grayscale) */
++	ret = epdc_update_full(fb, WAVEFORM_MODE_GC16, 0, "initial update");
++	if (ret)
++		dev_warn(dev, "initial display update failed: %d\n", ret);
++	else
++		dev_info(dev, "initial display update complete\n");
++
++	return 0;
++
++err_cmap:
++	fb_dealloc_cmap(&info->cmap);
++err_fb:
++	vfree(fb->fb_mem);
++err_upd:
++	dma_free_coherent(dev, EPDC_MAX_PIX_SIZE, fb->upd_virt, fb->upd_phys);
++err_wb:
++	dma_free_coherent(dev, EPDC_WB_SIZE, fb->wb_virt, fb->wb_phys);
++err_wf:
++	dma_free_coherent(dev, fb->wf_size, fb->wf_virt, fb->wf_phys);
++err_ccm:
++	iounmap(fb->ccm);
++err_free:
++	framebuffer_release(info);
++	return ret;
++}
++
++static void epdc_remove(struct platform_device *pdev)
++{
++	struct epdc_fb *fb = platform_get_drvdata(pdev);
++
++	if (!fb)
++		return;
++	unregister_framebuffer(fb->info);
++}
++
++static const struct of_device_id epdc_of_match[] = {
++	{ .compatible = "amazon,whitney-epdc" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, epdc_of_match);
++
++static struct platform_driver epdc_driver = {
++	.probe = epdc_probe,
++	.remove = epdc_remove,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = epdc_of_match,
++	},
++};
++module_platform_driver(epdc_driver);
++
++MODULE_DESCRIPTION("Amazon Kindle Touch i.MX50 EPDC framebuffer driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/uapi/linux/mxcfb.h b/include/uapi/linux/mxcfb.h
+new file mode 100644
+index 0000000..3355cd8
+--- /dev/null
++++ b/include/uapi/linux/mxcfb.h
+@@ -0,0 +1,173 @@
++/*
++ * Copyright 2004-2011 Freescale Semiconductor, Inc. All Rights Reserved.
++ */
++
++/*
++ * The code contained herein is licensed under the GNU Lesser General
++ * Public License.  You may obtain a copy of the GNU Lesser General
++ * Public License Version 2.1 or later at the following locations:
++ *
++ * http://www.opensource.org/licenses/lgpl-license.html
++ * http://www.gnu.org/copyleft/lgpl.html
++ */
++
++/*
++ * @file arch-mxc/   mxcfb.h
++ *
++ * @brief Global header file for the MXC Frame buffer
++ *
++ * @ingroup Framebuffer
++ */
++#ifndef __ASM_ARCH_MXCFB_H__
++#define __ASM_ARCH_MXCFB_H__
++
++#include <linux/types.h>
++#include <linux/ioctl.h>
++
++#define FB_SYNC_OE_LOW_ACT	0x80000000
++#define FB_SYNC_CLK_LAT_FALL	0x40000000
++#define FB_SYNC_DATA_INVERT	0x20000000
++#define FB_SYNC_CLK_IDLE_EN	0x10000000
++#define FB_SYNC_SHARP_MODE	0x08000000
++#define FB_SYNC_SWAP_RGB	0x04000000
++
++struct mxcfb_gbl_alpha {
++	int enable;
++	int alpha;
++};
++
++struct mxcfb_loc_alpha {
++	int enable;
++	int alpha_in_pixel;
++	unsigned long alpha_phy_addr0;
++	unsigned long alpha_phy_addr1;
++};
++
++struct mxcfb_color_key {
++	int enable;
++	__u32 color_key;
++};
++
++struct mxcfb_pos {
++	__u16 x;
++	__u16 y;
++};
++
++struct mxcfb_gamma {
++	int enable;
++	int constk[16];
++	int slopek[16];
++};
++
++struct mxcfb_rect {
++	__u32 top;
++	__u32 left;
++	__u32 width;
++	__u32 height;
++};
++
++#define GRAYSCALE_8BIT				0x1
++#define GRAYSCALE_8BIT_INVERTED			0x2
++
++#define AUTO_UPDATE_MODE_REGION_MODE		0
++#define AUTO_UPDATE_MODE_AUTOMATIC_MODE		1
++#define AUTO_UPDATE_MODE_AUTOMATIC_MODE_FULL	AUTO_UPDATE_MODE_AUTOMATIC_MODE /* Lab126 */
++#define AUTO_UPDATE_MODE_AUTOMATIC_MODE_PART	2 /* Lab126 */
++
++#define UPDATE_SCHEME_SNAPSHOT			0
++#define UPDATE_SCHEME_QUEUE			1
++#define UPDATE_SCHEME_QUEUE_AND_MERGE		2
++
++#define UPDATE_MODE_PARTIAL			0x0
++#define UPDATE_MODE_FULL			0x1
++
++#define WAVEFORM_MODE_INIT	0x0	/* Screen goes to white (clears) */
++#define WAVEFORM_MODE_DU	0x1	/* Grey->white/grey->black */
++#define WAVEFORM_MODE_GC16	0x2	/* High fidelity (flashing) */
++#define WAVEFORM_MODE_GC4	WAVEFORM_MODE_GC16 /* For compatibility */
++#define WAVEFORM_MODE_GC16_FAST	0x3	/* Medium fidelity */
++#define WAVEFORM_MODE_A2	0x4	/* Faster but even lower fidelity */
++#define WAVEFORM_MODE_GL16	0x5	/* High fidelity from white transition */
++#define WAVEFORM_MODE_GL16_FAST	0x6	/* Medium fidelity from white transition */
++#define WAVEFORM_MODE_DU4	0x7	/* Medium fidelity 4 level of gray direct update */
++
++
++#define WAVEFORM_MODE_AUTO			257
++
++#define TEMP_USE_AMBIENT			0x1000
++#define TEMP_USE_PAPYRUS			0X1001
++
++#define EPDC_FLAG_ENABLE_INVERSION		0x01
++#define EPDC_FLAG_FORCE_MONOCHROME		0x02
++#define EPDC_FLAG_USE_CMAP				0x04
++#define EPDC_FLAG_USE_ALT_BUFFER		0x100
++
++#define FB_POWERDOWN_DISABLE			-1
++
++struct mxcfb_alt_buffer_data {
++	__u32 phys_addr;
++	__u32 width;	/* width of entire buffer */
++	__u32 height;	/* height of entire buffer */
++	struct mxcfb_rect alt_update_region;	/* region within buffer to update */
++};
++
++struct mxcfb_update_data {
++	struct mxcfb_rect update_region;
++	__u32 waveform_mode;
++	__u32 update_mode;
++	__u32 update_marker;
++	__u32 hist_bw_waveform_mode;    /*Lab126: Def bw waveform for hist analysis*/
++	__u32 hist_gray_waveform_mode;  /*Lab126: Def gray waveform for hist analysis*/
++	int temp;
++	uint flags;
++	struct mxcfb_alt_buffer_data alt_buffer_data;
++};
++
++/*
++ * Structure used to define waveform modes for driver
++ * Needed for driver to perform auto-waveform selection
++ */
++struct mxcfb_waveform_modes {
++	int mode_init;
++	int mode_du;
++	int mode_gc4;
++	int mode_gc8;
++	int mode_gc16;
++	int mode_gc16_fast;
++	int mode_gc32;
++	int mode_gl16;
++	int mode_gl16_fast;
++	int mode_a2;
++	int mode_du4;
++};
++
++#define MXCFB_WAIT_FOR_VSYNC	_IOW('F', 0x20, u_int32_t)
++#define MXCFB_SET_GBL_ALPHA     _IOW('F', 0x21, struct mxcfb_gbl_alpha)
++#define MXCFB_SET_CLR_KEY       _IOW('F', 0x22, struct mxcfb_color_key)
++#define MXCFB_SET_OVERLAY_POS   _IOWR('F', 0x24, struct mxcfb_pos)
++#define MXCFB_GET_FB_IPU_CHAN 	_IOR('F', 0x25, u_int32_t)
++#define MXCFB_SET_LOC_ALPHA     _IOWR('F', 0x26, struct mxcfb_loc_alpha)
++#define MXCFB_SET_LOC_ALP_BUF    _IOW('F', 0x27, unsigned long)
++#define MXCFB_SET_GAMMA	       _IOW('F', 0x28, struct mxcfb_gamma)
++#define MXCFB_GET_FB_IPU_DI 	_IOR('F', 0x29, u_int32_t)
++#define MXCFB_GET_DIFMT	       _IOR('F', 0x2A, u_int32_t)
++#define MXCFB_GET_FB_BLANK     _IOR('F', 0x2B, u_int32_t)
++#define MXCFB_SET_DIFMT		_IOW('F', 0x2C, u_int32_t)
++
++/* IOCTLs for E-ink panel updates */
++#define MXCFB_SET_WAVEFORM_MODES	_IOW('F', 0x2B, struct mxcfb_waveform_modes)
++#define MXCFB_SET_TEMPERATURE		_IOW('F', 0x2C, int32_t)
++#define MXCFB_SET_AUTO_UPDATE_MODE	_IOW('F', 0x2D, __u32)
++#define MXCFB_SEND_UPDATE		_IOW('F', 0x2E, struct mxcfb_update_data)
++#define MXCFB_WAIT_FOR_UPDATE_COMPLETE	_IOW('F', 0x2F, __u32)
++#define MXCFB_SET_PWRDOWN_DELAY		_IOW('F', 0x30, int32_t)
++#define MXCFB_GET_PWRDOWN_DELAY		_IOR('F', 0x31, int32_t)
++#define MXCFB_SET_UPDATE_SCHEME		_IOW('F', 0x32, __u32)
++#define MXCFB_SET_PAUSE			_IOW('F', 0x33, __u32)
++#define MXCFB_GET_PAUSE			_IOW('F', 0x34, __u32)
++#define MXCFB_SET_RESUME		_IOW('F', 0x35, __u32)
++#define MXCFB_CLEAR_UPDATE_QUEUE	_IOW('F', 0x36, __u32)
++#define MXCFB_WAIT_FOR_UPDATE_SUBMISSION	_IOW('F', 0x37, __u32)
++#define MXCFB_GET_TEMPERATURE   _IOR('F', 0x38, int32_t)
++
++#endif /* __ASM_ARCH_MXCFB_H__ */
