@@ -179,12 +179,20 @@ python3 dashboard/openwrt_dashboard.py --interval=5
 
 Configure it with environment variables:
 
-- `OPENWRT_HOST` — router SSH address (example placeholder `192.0.2.1`)
-- `OPENWRT_PASS` — router SSH password (prefer setting it in the process
-  environment rather than saving it in a file)
+- `OPENWRT_HOST` — gateway router SSH address (example placeholder `192.0.2.1`)
+- `OPENWRT_PASS` — gateway router SSH password (prefer setting it in the
+  process environment rather than saving it in a file)
+- `OPENWRT_SWITCH_HOST` — second-page switch/bridge SSH address (example
+  placeholder `192.0.2.2`)
+- `OPENWRT_SWITCH_PASS` — switch SSH password (defaults to `OPENWRT_PASS`)
 - `DASHBOARD_WWW_DIR` — directory to write `frame.png` and `frame.raw`
 - `KINDLE_MAC` — optional Kindle WiFi MAC for the lease display
 - `MWAN_INTERFACES`, `MWAN_EXCLUDE` — optional mwan3 interface selection
+
+Each `--interval` seconds the script cycles to the next page: page 1 is the
+gateway view and page 2 is the switch view (bridge ports, wireless AP, and
+uplink traffic). With `--interval=5`, each page is shown for 5 seconds and the
+full two-page cycle is 10 seconds.
 
 Serve that directory over HTTP on the port used in `FRAME_URL`, for example:
 

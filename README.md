@@ -122,16 +122,22 @@ rootfs directory.
 
 ## Dashboard host
 
-`dashboard/openwrt_dashboard.py` fetches router status over SSH and renders a
-600x800 grayscale frame. It writes both `frame.png` and `frame.raw` (480,000
-bytes, 8-bit grayscale framebuffer pixels) atomically. Configuration is via
-environment variables:
+`dashboard/openwrt_dashboard.py` fetches router status over SSH from two hosts
+and renders two alternating 600x800 grayscale pages: a gateway page (system,
+mwan3 uplinks, traffic/clients) and a switch/bridge page (system, bridge ports,
+wireless AP, uplink traffic). Each `--interval` seconds it advances one page, so
+the default `--interval=5` shows each page for 5 seconds (10-second cycle). It
+writes both `frame.png` and `frame.raw` (480,000 bytes, 8-bit grayscale
+framebuffer pixels) atomically. Configuration is via environment variables:
 
-- `OPENWRT_HOST` (default placeholder `192.0.2.1`)
-- `OPENWRT_PASS` (required for `sshpass`)
+- `OPENWRT_HOST` (gateway SSH address; default placeholder `192.0.2.1`)
+- `OPENWRT_PASS` (gateway SSH password; required for `sshpass`)
+- `OPENWRT_SWITCH_HOST` (second-page switch SSH address; default placeholder
+  `192.0.2.2`)
+- `OPENWRT_SWITCH_PASS` (switch SSH password; defaults to `OPENWRT_PASS`)
 - `DASHBOARD_WWW_DIR` (default: script directory)
 - `KINDLE_MAC` (optional; used to show the Kindle's DHCP lease)
-- `MWAN_INTERFACES` (comma-separated interface names to display)
+- `MWAN_INTERFACES` (comma-separated gateway interface names to display)
 - `MWAN_EXCLUDE` (comma-separated interfaces excluded from aggregate rate)
 
 Serve the output directory over HTTP at port 18080 (or adjust `FRAME_URL`).
