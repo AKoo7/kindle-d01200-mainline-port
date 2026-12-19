@@ -171,7 +171,7 @@ grayscale) from `FRAME_URL` every few seconds. Generate frames on a Linux host
 with Python 3 and Pillow:
 
 ```sh
-python3 dashboard/openwrt_dashboard.py --interval=5
+python3 dashboard/openwrt_dashboard.py --interval=10
 ```
 
 Configure it with environment variables:
@@ -188,8 +188,8 @@ Configure it with environment variables:
 
 Each `--interval` seconds the script cycles to the next page: page 1 is the
 gateway view and page 2 is the switch view (bridge ports, wireless AP, and
-uplink traffic). With `--interval=5`, each page is shown for 5 seconds and the
-full two-page cycle is 10 seconds.
+uplink traffic). With `--interval=10`, each page is shown for 10 seconds and the
+full two-page cycle is 20 seconds.
 
 Serve that directory over HTTP on the port used in `FRAME_URL`, for example:
 
@@ -310,8 +310,8 @@ init: dashboard loop started
 
 You should get a BusyBox shell prompt (`#`) on the serial console. In the
 background, `init` downloads `FRAME_URL`, copies the raw 600x800 frame to
-`/dev/fb0`, and issues `MXCFB_SEND_UPDATE`. The dashboard refreshes roughly
-every 5 seconds. The touchscreen works (zForce events on `/dev/input/event0`),
+`/dev/fb0`, and issues `MXCFB_SEND_UPDATE`. The dashboard alternates pages
+every 10 seconds. The touchscreen works (zForce events on `/dev/input/event0`),
 but there is no graphical application UI in this minimal userspace.
 
 If the panel stays blank and the serial log does not show `dashboard loop

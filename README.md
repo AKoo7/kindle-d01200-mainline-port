@@ -139,7 +139,7 @@ rootfs directory.
 and renders two alternating 600x800 grayscale pages: a gateway page (system,
 mwan3 uplinks, traffic/clients) and a switch/bridge page (system, bridge ports,
 wireless AP, uplink traffic). Each `--interval` seconds it advances one page, so
-the default `--interval=5` shows each page for 5 seconds (10-second cycle). It
+the default `--interval=10` shows each page for 10 seconds (20-second cycle). It
 writes both `frame.png` and `frame.raw` (480,000 bytes, 8-bit grayscale
 framebuffer pixels) atomically. Configuration is via environment variables:
 

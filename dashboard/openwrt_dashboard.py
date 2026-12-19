@@ -267,7 +267,7 @@ def draw_error(g, label, host, err):
     g.text((40,400),host,font=f_b,fill=0)
     g.text((40,430),(err or '')[:70],font=f_s,fill=60)
 
-def render_gateway(d, rates, agg, history, err=None, host=ROUTER, page_no=1, page_total=2, interval=5.0):
+def render_gateway(d, rates, agg, history, err=None, host=ROUTER, page_no=1, page_total=2, interval=10.0):
     W,H=600,800
     im=Image.new('L',(W,H),255); g=ImageDraw.Draw(im)
     now=datetime.now()
@@ -321,7 +321,7 @@ def render_gateway(d, rates, agg, history, err=None, host=ROUTER, page_no=1, pag
     draw_footer(g,page_no,page_total,interval)
     return im
 
-def render_switch(d, rates, agg, history, err=None, host=SWITCH_ROUTER, page_no=2, page_total=2, interval=5.0):
+def render_switch(d, rates, agg, history, err=None, host=SWITCH_ROUTER, page_no=2, page_total=2, interval=10.0):
     W,H=600,800
     im=Image.new('L',(W,H),255); g=ImageDraw.Draw(im)
     now=datetime.now()
@@ -389,7 +389,7 @@ def save_atomic(im, path):
 
 def main():
     once='--once' in sys.argv
-    interval=5.0
+    interval=10.0
     for a in sys.argv:
         if a.startswith('--interval='): interval=float(a.split('=',1)[1])
     pages=[
