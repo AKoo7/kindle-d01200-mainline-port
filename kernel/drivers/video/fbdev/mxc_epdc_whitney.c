@@ -51,8 +51,12 @@ void __iomem *epdc_base;
 #define EPDC_MAP_SIZE		(EPDC_MAX_PIX_SIZE * FB_NUM_SCREENS)
 #define EPDC_WB_SIZE		(PANEL_W * PANEL_H * 2)
 #define EPDC_WAVEFORM_DATA_OFFS	50
-#define EPDC_TEMP_INDEX		0
-#define EPDC_VCOM_UV		2050000
+/*
+ * Panel VCOM from the Amazon panel data in the panel SPI flash
+ * ("-2.22" on the ED060SCGT1 panel) -> selector 222 * 10 mV = 2.22 V.
+ * Note: the mainline TPS65185 regulator uses real microvolts (10 mV steps).
+ */
+#define EPDC_VCOM_UV		2220000
 
 #define EPDC_IRQ_WB		EPDC_IRQ_WB_CMPLT_IRQ
 
@@ -105,6 +109,10 @@ struct epdc_fb {
 	bool hw_ready;
 	bool use_cmap;
 	u8 lut_map[256];
+
+	u8 temp_bounds[256];
+	unsigned int temp_entries;
+	unsigned int temp_index;
 
 	struct mxcfb_waveform_modes wv_modes;
 	u32 pseudo_palette[16];
@@ -256,7 +264,7 @@ static void epdc_init_settings(struct epdc_fb *fb)
 		   EPDC_FIFOCTRL_FIFO_L_LEVEL_MASK);
 	writel(reg_val, EPDC_FIFOCTRL);
 
-	epdc_set_temp(EPDC_TEMP_INDEX);
+	epdc_set_temp(fb->temp_index);
 
 	/* Screen resolution */
 	reg_val = (PANEL_H << EPDC_RES_VERTICAL_OFFSET) | PANEL_W;
@@ -446,7 +454,7 @@ static int epdc_submit_update(struct epdc_fb *fb, dma_addr_t addr,
 	writel((top << EPDC_UPD_CORD_YCORD_OFFSET) | left, EPDC_UPD_CORD);
 	writel((height << EPDC_UPD_SIZE_HEIGHT_OFFSET) | width,
 	       EPDC_UPD_SIZE);
-	epdc_set_temp(EPDC_TEMP_INDEX);
+	epdc_set_temp(fb->temp_index);
 
 	epdc_submit_update_regs(0, waveform_mode, update_mode, use_fixed,
 				fixed_pixel);
@@ -915,6 +923,25 @@ static void epdc_fb_destroy(struct fb_info *info)
 	framebuffer_release(info);
 }
 
+static unsigned int epdc_temp_index_for(struct epdc_fb *fb, int temp_c)
+{
+	unsigned int i, index = 0;
+
+	if (!fb->temp_entries)
+		return 0;
+
+	for (i = 0; i < fb->temp_entries - 1; i++) {
+		if (temp_c >= fb->temp_bounds[i]) {
+			index = i;
+			if (temp_c < fb->temp_bounds[i + 1])
+				break;
+		}
+	}
+	if (index >= fb->temp_entries)
+		index = fb->temp_entries - 1;
+	return index;
+}
+
 static int epdc_load_waveform(struct epdc_fb *fb)
 {
 	const struct firmware *fw;
@@ -938,12 +965,16 @@ static int epdc_load_waveform(struct epdc_fb *fb)
 	wdh = (const struct waveform_data_header *)fw->data;
 	trt_entries = wdh->trc + 1;
 	data_offs = sizeof(*wdh) + trt_entries + 1;
-	if (data_offs >= fw->size) {
+	if (data_offs >= fw->size || trt_entries > sizeof(fb->temp_bounds)) {
 		dev_err(fb->dev, "bad waveform header (trc=%u size=%zu)\n",
 			wdh->trc, fw->size);
 		ret = -EINVAL;
 		goto out;
 	}
+
+	memcpy(fb->temp_bounds, fw->data + sizeof(*wdh), trt_entries);
+	fb->temp_entries = trt_entries;
+	fb->temp_index = epdc_temp_index_for(fb, 25);
 
 	fb->wf_size = fw->size - data_offs;
 	fb->wf_virt = dma_alloc_coherent(fb->dev, fb->wf_size, &fb->wf_phys,
@@ -955,8 +986,9 @@ static int epdc_load_waveform(struct epdc_fb *fb)
 	memcpy(fb->wf_virt, fw->data + data_offs, fb->wf_size);
 
 	dev_info(fb->dev,
-		 "waveform loaded: fw %zu bytes, trc=%u mode_version=%u data %zu bytes phys=0x%pad\n",
-		 fw->size, wdh->trc, wdh->fvsn, fb->wf_size, &fb->wf_phys);
+		 "waveform loaded: fw %zu bytes, trc=%u mode_version=%u data %zu bytes temp_idx=%u phys=0x%pad\n",
+		 fw->size, wdh->trc, ((const u8 *)fw->data)[0x10], fb->wf_size,
+		 fb->temp_index, &fb->wf_phys);
 	ret = 0;
 out:
 	release_firmware(fw);

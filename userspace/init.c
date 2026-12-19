@@ -211,8 +211,17 @@ static int fb_show(const unsigned char *raw)
 	if (!fb_map)
 		return -1;
 	for (unsigned int y = 0; y < fb_var.yres; y++) {
+		const unsigned char *src = raw + (size_t)y * fb_var.xres;
 		unsigned char *dst = fb_map + (size_t)y * fb_fix.line_length;
-		memcpy(dst, raw + (size_t)y * fb_var.xres, fb_var.xres);
+		unsigned int x;
+
+		/*
+		 * Dashboard raw frames use standard grayscale (0 = black,
+		 * 255 = white), while the EPDC framebuffer is configured as
+		 * GRAYSCALE_8BIT_INVERTED (0 = white, 255 = black).
+		 */
+		for (x = 0; x < fb_var.xres; x++)
+			dst[x] = 0xff - src[x];
 		if (fb_fix.line_length > fb_var.xres)
 			memset(dst + fb_var.xres, 0xff,
 			       fb_fix.line_length - fb_var.xres);

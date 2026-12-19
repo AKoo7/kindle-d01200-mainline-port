@@ -37,8 +37,8 @@ The new image starts at byte `0x41000` and must end before byte `0x900000`
 would overwrite the on-device backup.
 
 The stock `bootcmd=bootm 0x41000` loads the uImage from this byte offset on
-every normal power-up. The tested minimal image is 8,249,822 bytes
-(`0x3EF1` blocks).
+every normal power-up. The tested minimal image is 8,303,166 bytes
+(`0x3F5A` blocks).
 
 ## 1. Build or prepare the install image
 
@@ -70,26 +70,23 @@ dashboard frame URL, because both are compiled into the embedded initramfs.
 
    - The three `ath6k` files are the standard AR6003 SDIO firmware files from
      `linux-firmware`.
-   - `builtin_wrf.bin` (48,786 bytes) is the uncompressed 25 °C waveform proxy
-     from the vendor GPL source `drivers/video/eink/waveform/builtin_waveform.h`.
-     Extract it with Python:
-
-     ```sh
-     python3 -I - builtin_waveform.h builtin_wrf.bin <<'PY'
-     import gzip, re, sys
-     src = open(sys.argv[1]).read()
-     m = re.search(r'u8\s+builtin_wrf\[\]\s*=\s*\{(.*?)\};', src, re.S)
-     gz = bytes(int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]{2})', m.group(1)))
-     data = gzip.decompress(gz)
-     assert len(data) == 48786
-     open(sys.argv[2], 'wb').write(data)
-     PY
-     ```
+   - `builtin_wrf.bin` is the panel's full waveform proxy
+     (`/var/local/eink/panel/*.wrf` on the stock Kindle user partition, e.g.
+     `/dev/mmcblk0p3` on stock firmware or `/dev/mmcblk2p3` from mainline;
+     1,172,655 bytes on the tested ED060SCGT1 panel, mode version 4, with 14
+     temperature ranges). Copy the `.wrf` file into the firmware directory as
+     `builtin_wrf.bin` (it can also be dumped from the panel SPI flash at
+     offset `0x886`). The driver selects the 25 °C temperature range
+     (`temp_idx=8`) and uses 2.22 V VCOM from the panel data.
+   - The 48,786-byte built-in 25 °C waveform fallback from the vendor GPL
+     `drivers/video/eink/waveform/builtin_waveform.h` still works, but shows
+     visible ghosting when dashboard pages change; prefer the full panel
+     `.wrf` waveform.
 
    Reference SHA-256 checksums for the tested inputs:
 
    ```text
-   aff7f9199a39c4986c170aebbd2dbfd70c9c4d0cb7c2c9675b522b0c08048b91  builtin_wrf.bin
+   0563c2e3c5f49ee2b1358b8df2fd00351981870bd38b927f26329f2e6dccad8b  builtin_wrf.bin (panel .wrf)
    2bd79ecb33d7644702e250cb544c8a4dfcb73f4264b47b445ee94467b1d9d2f2  bdata.SD31.bin
    05cbc35708afa22dadef1b4ae7fb8532262565bbbae95faa2c6a93ab12800994  fw-2.bin
    b627e9c74010a0947e2ab9a7138344ec2985ba3934e1ab7085fb45a75599645c  fw-3.bin
@@ -163,7 +160,7 @@ mkimage -l mainline-whitney.uImage
 ```
 
 The tested image reports `Image Type: ARM Linux Kernel Image (uncompressed)`
-and `Data Size: 8249758 Bytes` (file size 8,249,822 bytes, `0x3EF1` blocks).
+and `Data Size: 8303102 Bytes` (file size 8,303,166 bytes, `0x3F5A` blocks).
 If your image exceeds `0x8EF000` bytes, reduce the initramfs or kernel config
 before flashing.
 

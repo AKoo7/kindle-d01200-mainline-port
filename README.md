@@ -21,15 +21,19 @@ For step-by-step instructions to install on a stock Kindle Touch D01200, see
 - **UART console**: `ttymxc0` at 115200.
 - **eMMC**: `eSDHC3` 8-bit eMMC (`mmcblk2`, stock rootfs p1 read-only).
 - **PMIC**: MC13892 over CSPI with regulators and RTC.
-- **E-ink display**: EPDC framebuffer driver (`mxc_epdc_whitney.c`), built-in
-  25 °C waveform, 600x800 inverted grayscale framebuffer, stock MXCFB ABI.
+- **E-ink display**: EPDC framebuffer driver (`mxc_epdc_whitney.c`), full panel
+  waveform loaded via `request_firmware` with temperature-range selection,
+  600x800 inverted grayscale framebuffer, stock MXCFB ABI.
   - TPS65185 ("Papyrus") at alternate I2C address `0x48` on hardware I2C2.
+  - Panel VCOM is set to 2.22 V (from the panel data stored in panel SPI flash).
   - Vendor `SSI_RXC` (`GPIO6_5`) enables the EPD PMIC supply (with 30 ms delay).
   - TPS65185 `ENABLE` register uses full rail sequence `0xbf` / `0x7f`.
   - EPDC AXI/PIX clocks configured through CCM registers; CCGR6 gates are
     re-enabled on every power-up because the generic i.MX5 clock driver clears
     the EPDC PIX gate as an unused display gate during late init.
   - Full-screen software rotation/inversion update path (no PxP dependency).
+  - The 25 °C-only 48 KB built-in fallback waveform works but leaves visible
+    ghosting; use the full panel `.wrf` waveform for clean refreshes.
 - **Touchscreen**: zForce on I2C3 @ `0x50`, with a legacy protocol path added
   to `zforce_ts.c` (raw commands, version command `0x0a`, legacy touch payload
   layout). Verified press/move/release events.
@@ -40,7 +44,8 @@ For step-by-step instructions to install on a stock Kindle Touch D01200, see
 - **Minimal userspace**: static `/init` + static BusyBox + static
   `wpa_supplicant 2.10` (wext + internal crypto), no dependency on the stock
   rootfs. It mounts pseudo-filesystems, starts WiFi with `udhcpc`, fetches a
-  600x800 8-bit raw frame from a dashboard HTTP server, writes `/dev/fb0`, and
+  600x800 8-bit raw frame from a dashboard HTTP server, converts it to the
+  `GRAYSCALE_8BIT_INVERTED` framebuffer polarity, writes `/dev/fb0`, and
   triggers `MXCFB_SEND_UPDATE`. A BusyBox shell is provided on the serial
   console.
 - **Normal eMMC boot**: the final uImage is written to the kernel slot used by
@@ -89,9 +94,13 @@ The kernel config uses `CONFIG_EXTRA_FIRMWARE` for:
 
 - `ath6k/AR6003/hw2.1.1/{bdata.SD31.bin,fw-2.bin,fw-3.bin}` from the kernel
   `linux-firmware` collection.
-- `builtin_wrf.bin`, the decompressed built-in waveform proxy extracted from
-  the vendor GPL `drivers/video/eink/waveform/builtin_waveform.h` data
-  (`builtin_wrf` gzip member; 48,786 bytes total).
+- `builtin_wrf.bin`, the panel's full waveform/proxy file copied from the stock
+  user partition (`/var/local/eink/panel/*.wrf` on the Kindle Touch; 1,172,655
+  bytes on the tested ED060SCGT1 panel, mode version 4, TRT 14 temperature
+  ranges). It can also be dumped from the panel SPI flash starting at offset
+  `0x886`. The driver selects the temperature range for 25 °C (`temp_idx=8`).
+  The 48,786-byte built-in 25 °C fallback (`builtin_waveform.h`) also works but
+  causes noticeable ghosting on page changes, so prefer the full `.wrf` file.
 - A small firmware directory is referenced by `CONFIG_EXTRA_FIRMWARE_DIR` in
   `config/whitney.config`; update the placeholder path for your build tree.
 - `CONFIG_INITRAMFS_SOURCE` points to the generated minimal userspace rootfs;
