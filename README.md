@@ -9,6 +9,9 @@ The kernel tree is based on Linux 7.3.9. The port consists of a patch series
 and overlay files under `kernel/`, a minimal static userspace under `userspace/`,
 and a dashboard frame generator/uploader script under `dashboard/`.
 
+For step-by-step instructions to install on a stock Kindle Touch D01200, see
+[`docs/INSTALL.md`](docs/INSTALL.md).
+
 ## What works
 
 - **UART console**: `ttymxc0` at 115200.
@@ -47,6 +50,8 @@ kernel/          Modified/new Linux 7.3.9 source files (overlay)
 patches/         0001-kindle-d01200-mainline-port.patch (apply to Linux 7.3.9)
 userspace/       Minimal static init, configs, and initramfs build script
 dashboard/       Host script that renders dashboard frames (PNG + raw)
+tools/           Serial-console YMODEM upload helper for U-Boot loady
+docs/            Stock Kindle installation guide
 config/          Sanitized kernel configuration for the port
 COPYING          GPL-2.0 license text
 ```
@@ -145,8 +150,8 @@ should also work with the kernel's cfg80211 support.
 4. Write the new uImage to the kernel slot (`0x41000` on this device) or keep it
    in a test location and boot via U-Boot.
 
-Deployment commands and device-specific backup offsets are intentionally left
-to local notes rather than stored here.
+See [`docs/INSTALL.md`](docs/INSTALL.md) for the complete stock-Kindle
+installation, backup, restore, and troubleshooting commands.
 
 ## License
 
