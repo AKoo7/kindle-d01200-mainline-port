@@ -1,0 +1,6 @@
+userspace/build/
+userspace/rootfs/
+userspace/init
+userspace/kindle_dash_fonts.h
+
+__pycache__/

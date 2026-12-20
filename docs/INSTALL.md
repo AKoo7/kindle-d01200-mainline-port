@@ -7,8 +7,10 @@ mainline kernel automatically through the existing stock U-Boot
 `bootcmd=bootm 0x41000`.
 
 Stock partitions and the stock rootfs are **not** modified. The minimal
-initramfs is embedded inside the new kernel image and runs entirely from RAM,
-so a serial console and WiFi/dashboard are all that is needed after flashing.
+initramfs is embedded inside the new kernel image and runs entirely from RAM.
+It brings up WiFi, connects directly to the OpenWrt gateway and switch HTTP
+stats endpoints (`/cgi-bin/kindle-stats`), renders the dashboard on the Kindle,
+and updates the e-ink display — no host dashboard server is needed at runtime.
 
 > **Read before flashing**
 >
@@ -30,15 +32,15 @@ so a serial console and WiFi/dashboard are all that is needed after flashing.
 | --- | --- |
 | eMMC byte `0x41000`, `0x500000` bytes | Stock kernel region (backed up before writing) |
 | eMMC byte `0x900000`, `0x500000` bytes | Unused stock gap; used for the on-device stock backup |
-| eMMC byte `0x41000` after flashing | Mainline `mainline-whitney.uImage` (embedded initramfs) |
+| eMMC byte `0x41000` after flashing | Mainline `mainline-whitney-dash.uImage` (embedded initramfs) |
 
 The new image starts at byte `0x41000` and must end before byte `0x900000`
-(maximum usable image size `0x8EF000` bytes = 18,296 blocks), otherwise it
+(maximum usable image size `0x8BF000` bytes = 17,912 blocks), otherwise it
 would overwrite the on-device backup.
 
 The stock `bootcmd=bootm 0x41000` loads the uImage from this byte offset on
-every normal power-up. The tested minimal image is 8,303,166 bytes
-(`0x3F5A` blocks).
+every normal power-up. The tested image with the on-device dashboard is
+8,622,238 bytes (`0x41C9` blocks).
 
 ## 1. Build or prepare the install image
 
@@ -103,31 +105,31 @@ The initramfs needs static ARM builds of:
   `CONFIG_TLS=internal`, `CONFIG_INTERNAL_LIBTOMMATH=y` and no OpenSSL/libnl/EAP
   dependencies.
 
-Configure WiFi, then assemble the rootfs:
+The on-device dashboard sources are `userspace/kindle_dash.c` and
+`userspace/gen_fonts.py`. `gen_fonts.py` uses Python 3 + Pillow and the DejaVu
+fonts (`fonts-dejavu-core`) to generate a glyph atlas header at build time.
+`userspace/init.c` starts WiFi and respawns `/usr/bin/kindle_dash`.
+
+Configure WiFi and router addresses, then assemble the rootfs:
 
 ```sh
-cd /path/to/kindle-port
 cp userspace/etc/wpa_supplicant.conf.example userspace/etc/wpa_supplicant.conf
 chmod 600 userspace/etc/wpa_supplicant.conf
 # edit SSID and PASSPHRASE in userspace/etc/wpa_supplicant.conf
 
-FRAME_URL='http://192.0.2.10:18080/frame.raw' \
+ROUTER_HOST=192.0.2.1 SWITCH_HOST=192.0.2.2 \
 BUSYBOX_BIN=/path/to/static/busybox \
 WPA_SUPPLICANT_BIN=/path/to/static/wpa_supplicant \
 ./userspace/build-initramfs.sh
-
-sudo mknod -m 600 userspace/rootfs/dev/console c 5 1
-sudo mknod -m 666 userspace/rootfs/dev/null c 1 3
 ```
 
-Replace the example `FRAME_URL` with the actual host and port serving
-`frame.raw`. The address is resolved after WiFi DHCP; it does not need to be
-reachable from U-Boot.
+Replace `192.0.2.1` and `192.0.2.2` with the actual OpenWrt gateway and switch
+addresses. The router addresses, WiFi credentials, and DHCP settings live in
+the embedded initramfs in the kernel image, so do not publish a built image
+containing private credentials.
 
 `wpa_supplicant.conf.example` uses WPA2-PSK (`key_mgmt=WPA-PSK`, `proto=RSN`).
-Use a 2.4 GHz network. The WiFi credentials and frame URL become readable
-inside the embedded initramfs in the kernel image, so do not publish a built
-image containing private credentials.
+Use a 2.4 GHz network.
 
 ### Build the uImage
 
@@ -155,50 +157,37 @@ Check the resulting image size and block count:
 SIZE=$(stat -c%s mainline-whitney.uImage)
 BLOCKS=$(( (SIZE + 511) / 512 ))
 printf 'size=%d bytes  blocks=%d  0x%x\n' "$SIZE" "$BLOCKS" "$BLOCKS"
-test "$SIZE" -le $((0x8EF000)) || echo 'ERROR: image is too large for the kernel slot'
+test "$SIZE" -le $((0x8BF000)) || echo 'ERROR: image is too large for the kernel slot'
 mkimage -l mainline-whitney.uImage
 ```
 
 The tested image reports `Image Type: ARM Linux Kernel Image (uncompressed)`
-and `Data Size: 8303102 Bytes` (file size 8,303,166 bytes, `0x3F5A` blocks).
-If your image exceeds `0x8EF000` bytes, reduce the initramfs or kernel config
+and `Data Size: 8622174 Bytes` (file size 8,622,238 bytes, `0x41C9` blocks).
+If your image exceeds `0x8BF000` bytes, reduce the initramfs or kernel config
 before flashing.
 
-### Dashboard server
+### Router stats endpoint
 
-The installed Kindle fetches `frame.raw` (480,000 bytes, 600x800, 8-bit
-grayscale) from `FRAME_URL` every few seconds. Generate frames on a Linux host
-with Python 3 and Pillow:
-
-```sh
-python3 dashboard/openwrt_dashboard.py --interval=10
-```
-
-Configure it with environment variables:
-
-- `OPENWRT_HOST` — gateway router SSH address (example placeholder `192.0.2.1`)
-- `OPENWRT_PASS` — gateway router SSH password (prefer setting it in the
-  process environment rather than saving it in a file)
-- `OPENWRT_SWITCH_HOST` — second-page switch/bridge SSH address (example
-  placeholder `192.0.2.2`)
-- `OPENWRT_SWITCH_PASS` — switch SSH password (defaults to `OPENWRT_PASS`)
-- `DASHBOARD_WWW_DIR` — directory to write `frame.png` and `frame.raw`
-- `KINDLE_MAC` — optional Kindle WiFi MAC for the lease display
-- `MWAN_INTERFACES`, `MWAN_EXCLUDE` — optional mwan3 interface selection
-
-Each `--interval` seconds the script cycles to the next page: page 1 is the
-gateway view and page 2 is the switch view (bridge ports, wireless AP, and
-uplink traffic). With `--interval=10`, each page is shown for 10 seconds and the
-full two-page cycle is 20 seconds.
-
-Serve that directory over HTTP on the port used in `FRAME_URL`, for example:
+The Kindle fetches live stats directly from both OpenWrt routers over HTTP.
+Install the read-only CGI endpoint on the gateway and switch:
 
 ```sh
-python3 -m http.server 18080 --directory /path/to/www
+scp router/kindle_stats.cgi root@192.0.2.1:/www/cgi-bin/kindle-stats
+scp router/kindle_stats.cgi root@192.0.2.2:/www/cgi-bin/kindle-stats
+ssh root@192.0.2.1 'chmod 755 /www/cgi-bin/kindle-stats'
+ssh root@192.0.2.2 'chmod 755 /www/cgi-bin/kindle-stats'
 ```
 
-Keep this server on a trusted LAN only: `frame.raw` contains router status and
-DHCP client details.
+The existing uhttpd on port 80 serves:
+
+- `http://<ROUTER_HOST>/cgi-bin/kindle-stats` — gateway stats
+- `http://<SWITCH_HOST>/cgi-bin/kindle-stats` — switch stats
+
+Verify with `curl http://192.0.2.1/cgi-bin/kindle-stats` (should end with
+`END`). The endpoint is read-only and unauthenticated; keep it on a trusted LAN.
+
+`dashboard/openwrt_dashboard.py` is the legacy host-side renderer kept for
+reference; it is not needed when the Kindle runs `kindle_dash` directly.
 
 ## 2. Enter the stock U-Boot BIST shell
 
@@ -279,7 +268,7 @@ It should show `Linux-7.3.9-whitney` and the expected data size.
 
 Now write the loaded image to the stock kernel slot at physical byte
 `0x41000`, using the hex block count calculated above. For the tested image
-the count is `3EF1`:
+the count is `41C9`:
 
 ```text
 mmc write 0 0x74000000 41000 <BLOCKS_HEX>
@@ -288,7 +277,7 @@ mmc write 0 0x74000000 41000 <BLOCKS_HEX>
 For example:
 
 ```text
-mmc write 0 0x74000000 41000 3EF1
+mmc write 0 0x74000000 41000 41C9
 ```
 
 Wait for the write to report success. **Do not remove power during the write.**
@@ -303,21 +292,22 @@ Expected milestones on the serial console:
 ```text
 mxc_epdc_fb 41010000.epdc: ...
 init: minimal Kindle userspace starting
-init: fb0 600x800 stride 608
 init: wlan0 DHCP lease acquired
-init: dashboard loop started
+init: starting on-device dashboard
 ```
 
 You should get a BusyBox shell prompt (`#`) on the serial console. In the
-background, `init` downloads `FRAME_URL`, copies the raw 600x800 frame to
-`/dev/fb0`, and issues `MXCFB_SEND_UPDATE`. The dashboard alternates pages
+background, `init` runs `/usr/bin/kindle_dash`, which fetches stats over HTTP
+from the OpenWrt gateway and switch, renders the 600x800 dashboard, writes it
+to `/dev/fb0`, and issues `MXCFB_SEND_UPDATE`. The dashboard alternates pages
 every 10 seconds. The touchscreen works (zForce events on `/dev/input/event0`),
 but there is no graphical application UI in this minimal userspace.
 
-If the panel stays blank and the serial log does not show `dashboard loop
-started`, check that the Kindle joined WiFi and that the host is serving
-`frame.raw` on the exact URL compiled into the image. Changing the SSID,
-passphrase, or URL requires rebuilding and reinstalling the image.
+If the panel stays blank and the serial log does not show `starting on-device
+dashboard`, check that the Kindle joined WiFi, that the router CGI endpoints
+respond, and that `ROUTER_HOST`/`SWITCH_HOST` were compiled with the correct
+addresses. Changing the SSID, passphrase, or router addresses requires
+rebuilding and reinstalling the image.
 
 ## 6. Restore the stock kernel
 
@@ -344,16 +334,17 @@ stock kernel is 5 MiB or less and reads only its own image length.
 - **`mmc write` writes the wrong area** — double-check the BIST semantics:
   `41000` and `900000` are physical byte offsets in hex, not block numbers;
   block counts are also hex.
-- **Image is too large** — the image must stay below `0x8EF000` bytes to avoid
+- **Image is too large** — the image must stay below `0x8BF000` bytes to avoid
   the backup at `0x900000`. Trim initramfs binaries or kernel features.
 - **Mainline kernel boots but no dashboard update** — verify the serial log
-  shows `wlan0 DHCP lease acquired` and `dashboard loop started`. Check:
+  shows `wlan0 DHCP lease acquired` and `starting on-device dashboard`. Check:
   - SSID is 2.4 GHz WPA2-PSK and the credentials embedded at build time are
     correct;
-  - host firewall allows the Kindle to reach the HTTP port;
-  - `FRAME_URL` points at `http://<host>:<port>/frame.raw` and the server
-    returns exactly 480,000 bytes;
-  - `OPENWRT_HOST`/`OPENWRT_PASS` let `openwrt_dashboard.py` reach the router.
+  - `curl http://<router>/cgi-bin/kindle-stats` responds with `END` on both
+    routers;
+  - `ROUTER_HOST` and `SWITCH_HOST` match those router addresses;
+  - host ISOLATION/AP client isolation or routing is not blocking Kindle HTTP
+    requests to the router LAN addresses.
 - **Need emergency recovery** — U-Boot and BIST remain available because this
   procedure never touches the bootloader, U-Boot environment, or partitions.
   Run the restore commands in section 6.

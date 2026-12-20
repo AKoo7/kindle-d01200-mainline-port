@@ -6,12 +6,15 @@
 
 Mainline Linux bring-up for the Amazon Kindle Touch (D01200, board `Whitney`,
 Freescale i.MX50): e-ink display (EPDC + TPS65185), zForce touchscreen, AR6003
-SDIO WiFi, and a small self-contained initramfs userspace that shows a remote
-dashboard frame on the e-ink panel.
+SDIO WiFi, and a small self-contained initramfs userspace with an on-device
+e-ink dashboard. The Kindle fetches live statistics directly from OpenWrt
+routers over HTTP and renders the dashboard locally — no host dashboard
+service is required at runtime.
 
 The kernel tree is based on Linux 7.3.9. The port consists of a patch series
 and overlay files under `kernel/`, a minimal static userspace under `userspace/`,
-and a dashboard frame generator/uploader script under `dashboard/`.
+a small router-side CGI endpoint under `router/`, and a legacy host dashboard
+script under `dashboard/`.
 
 For step-by-step instructions to install on a stock Kindle Touch D01200, see
 [`docs/INSTALL.md`](docs/INSTALL.md).
@@ -41,13 +44,15 @@ For step-by-step instructions to install on a stock Kindle Touch D01200, see
   legacy `wext` supplicants work; ath6kl skips a duplicate same-SSID connect
   while `CONNECT_PEND` is set (old WEXT issues SIOCSIWESSID and SIOCSIWAP
   back-to-back).
-- **Minimal userspace**: static `/init` + static BusyBox + static
+- **On-device dashboard**: static `/init` + static BusyBox + static
   `wpa_supplicant 2.10` (wext + internal crypto), no dependency on the stock
-  rootfs. It mounts pseudo-filesystems, starts WiFi with `udhcpc`, fetches a
-  600x800 8-bit raw frame from a dashboard HTTP server, converts it to the
-  `GRAYSCALE_8BIT_INVERTED` framebuffer polarity, writes `/dev/fb0`, and
-  triggers `MXCFB_SEND_UPDATE`. A BusyBox shell is provided on the serial
-  console.
+  rootfs. It mounts pseudo-filesystems, starts WiFi with `udhcpc`, and launches
+  `/usr/bin/kindle_dash`. That binary fetches `/cgi-bin/kindle-stats` from the
+  OpenWrt gateway and switch over HTTP, computes traffic rates and sparkline
+  history, renders a two-page 600x800 grayscale dashboard in software with an
+  embedded DejaVu glyph atlas, converts it to the `GRAYSCALE_8BIT_INVERTED`
+  framebuffer polarity, writes `/dev/fb0`, and triggers `MXCFB_SEND_UPDATE`.
+  A BusyBox shell is provided on the serial console.
 - **Normal eMMC boot**: the final uImage is written to the kernel slot used by
   U-Boot's existing `bootcmd=bootm 0x41000`; a normal power cycle boots directly
   into the port.
@@ -57,8 +62,10 @@ For step-by-step instructions to install on a stock Kindle Touch D01200, see
 ```
 kernel/          Modified/new Linux 7.3.9 source files (overlay)
 patches/         0001-kindle-d01200-mainline-port.patch (apply to Linux 7.3.9)
-userspace/       Minimal static init, configs, and initramfs build script
-dashboard/       Host script that renders dashboard frames (PNG + raw)
+userspace/       Minimal static init, on-device dashboard renderer, configs,
+                 and initramfs build script
+router/          Read-only OpenWrt CGI stats endpoint (kindle_stats.cgi)
+dashboard/       Legacy host-side dashboard frame renderer (optional/not needed)
 tools/           Serial-console YMODEM upload helper for U-Boot loady
 docs/            Stock Kindle installation guide
 config/          Sanitized kernel configuration for the port
@@ -109,6 +116,18 @@ The kernel config uses `CONFIG_EXTRA_FIRMWARE` for:
 ## Minimal userspace
 
 `userspace/init.c` is compiled as a static ARM executable and runs as `/init`.
+It mounts devtmpfs/proc/sysfs, brings up WiFi with `udhcpc`, spawns a debug
+shell on the serial console, and respawns `/usr/bin/kindle_dash`.
+
+`userspace/kindle_dash.c` is compiled as a static ARM binary. It fetches stats
+directly from the OpenWrt gateway and switch over HTTP, parses the key/value
+payload, computes per-interface rates and sparkline history, draws the
+600x800 dashboard on an in-memory canvas using an embedded DejaVu glyph atlas,
+and pushes the frame to `/dev/fb0` through the mainline EPDC driver's
+`MXCFB_SEND_UPDATE` ioctl. The Kindle's own `wlan0` MAC is read from sysfs to
+match its DHCP lease, and the clock is derived from the gateway's Unix
+timestamp (IST display).
+
 `userspace/build-initramfs.sh` assembles the initramfs tree from:
 
 - static BusyBox 1.36.1 (trimmed applets: `sh`, `ifconfig`, `route`, `udhcpc`,
@@ -116,47 +135,62 @@ The kernel config uses `CONFIG_EXTRA_FIRMWARE` for:
 - static `wpa_supplicant 2.10` built with `CONFIG_DRIVER_WEXT=y`,
   `CONFIG_TLS=internal`, `CONFIG_INTERNAL_LIBTOMMATH=y`, no EAP methods
 - `userspace/init.c`
+- `userspace/kindle_dash.c` plus `userspace/gen_fonts.py`, which generates
+  `kindle_dash_fonts.h` from DejaVu fonts using `python3` + Pillow
 - `etc/wpa_supplicant.conf` (copy and fill from
   `etc/wpa_supplicant.conf.example`; do not commit real credentials)
 - `etc/udhcpc.script`
 
-The dashboard URL is compile-time configurable:
+Configure the router addresses at build time:
 
 ```sh
-FRAME_URL='http://<dashboard-host>:18080/frame.raw' \
+ROUTER_HOST=192.0.2.1 SWITCH_HOST=192.0.2.2 \
 BUSYBOX_BIN=/path/to/static/busybox \
 WPA_SUPPLICANT_BIN=/path/to/static/wpa_supplicant \
 ./userspace/build-initramfs.sh
 ```
 
-Then add device nodes (`dev/console` 5:1, `dev/null` 1:3) if required by your
-initramfs packaging flow and point `CONFIG_INITRAMFS_SOURCE` at the resulting
-rootfs directory.
+`ROUTER_HOST` and `SWITCH_HOST` are compile-time constants embedded in
+`kindle_dash`; use your OpenWrt gateway and switch addresses. Then add device
+nodes (`dev/console` 5:1, `dev/null` 1:3) if required by your initramfs
+packaging flow and point `CONFIG_INITRAMFS_SOURCE` at the resulting rootfs
+directory (or pack it into a cpio archive and point the config at that file).
 
-## Dashboard host
+## Router stats endpoint
 
-`dashboard/openwrt_dashboard.py` fetches router status over SSH from two hosts
-and renders two alternating 600x800 grayscale pages: a gateway page (system,
-mwan3 uplinks, traffic/clients) and a switch/bridge page (system, bridge ports,
-wireless AP, uplink traffic). Each `--interval` seconds it advances one page, so
-the default `--interval=10` shows each page for 10 seconds (20-second cycle). It
-writes both `frame.png` and `frame.raw` (480,000 bytes, 8-bit grayscale
-framebuffer pixels) atomically. Configuration is via environment variables:
+Copy `router/kindle_stats.cgi` to `/www/cgi-bin/kindle-stats` on both OpenWrt
+routers and make it executable:
 
-- `OPENWRT_HOST` (gateway SSH address; default placeholder `192.0.2.1`)
-- `OPENWRT_PASS` (gateway SSH password; required for `sshpass`)
-- `OPENWRT_SWITCH_HOST` (second-page switch SSH address; default placeholder
-  `192.0.2.2`)
-- `OPENWRT_SWITCH_PASS` (switch SSH password; defaults to `OPENWRT_PASS`)
-- `DASHBOARD_WWW_DIR` (default: script directory)
-- `KINDLE_MAC` (optional; used to show the Kindle's DHCP lease)
-- `MWAN_INTERFACES` (comma-separated gateway interface names to display)
-- `MWAN_EXCLUDE` (comma-separated interfaces excluded from aggregate rate)
+```sh
+scp router/kindle_stats.cgi root@192.0.2.1:/www/cgi-bin/kindle-stats
+scp router/kindle_stats.cgi root@192.0.2.2:/www/cgi-bin/kindle-stats
+ssh root@192.0.2.1 'chmod 755 /www/cgi-bin/kindle-stats'
+ssh root@192.0.2.2 'chmod 755 /www/cgi-bin/kindle-stats'
+```
 
-Serve the output directory over HTTP at port 18080 (or adjust `FRAME_URL`).
-The stock `wext` wpa_supplicant note in the userspace section exists because
-older userspace tooling may only expose `wext`; modern nl80211 supplicants
-should also work with the kernel's cfg80211 support.
+It is a read-only shell CGI script served by the existing uhttpd on port 80;
+it reports system/uptime/memory/temp, netdev counters, interface details,
+mwan3 status/policy, DHCP leases, WiFi station counts/SSID/channel, and port
+link state/speed. The Kindle requests:
+
+- `http://<ROUTER_HOST>/cgi-bin/kindle-stats` (gateway page)
+- `http://<SWITCH_HOST>/cgi-bin/kindle-stats` (switch page)
+
+No authentication is added to the CGI endpoint; keep it on a trusted LAN.
+
+## Legacy host dashboard
+
+`dashboard/openwrt_dashboard.py` is the original host-side renderer that
+grabbed router data over SSH and served `frame.raw` images. It is kept for
+reference/fallback only; the current userspace boots `/usr/bin/kindle_dash`
+directly and does not contact a host HTTP server. Configuration (if used) is
+via environment variables:
+
+- `OPENWRT_HOST`, `OPENWRT_PASS`
+- `OPENWRT_SWITCH_HOST`, `OPENWRT_SWITCH_PASS`
+- `DASHBOARD_WWW_DIR`
+- `KINDLE_MAC`
+- `MWAN_INTERFACES`, `MWAN_EXCLUDE`
 
 ## Build and deploy outline
 
